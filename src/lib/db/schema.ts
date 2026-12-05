@@ -11,6 +11,7 @@ export const players = pgTable("players", {
 
 export type Scoring = { win: number; draw: number; loss: number };
 export type Lineup = { team1: string[]; team2: string[] };
+export type GameLimit = { type: "perPlayer" | "total"; n: number };
 export type Forecast = { version: number; games: { team1: string[]; team2: string[]; resting: string[] }[] };
 
 export const sessions = pgTable("sessions", {
@@ -25,6 +26,10 @@ export const sessions = pgTable("sessions", {
   nextOverride: jsonb("next_override").$type<Lineup | null>(),
   /** Lineups rejected with "re-roll" since the last game started. */
   avoid: jsonb("avoid").$type<string[]>().notNull().default([]),
+  /** Pairs (player ids) who always play together on the same side. */
+  fixedPairs: jsonb("fixed_pairs").$type<[string, string][]>().notNull().default([]),
+  /** Optional limit: games per person, or total games. Null = keep rotating. */
+  gameLimit: jsonb("game_limit").$type<GameLimit | null>(),
   version: integer("version").notNull().default(0),
   /** Cached next-3 plan. Derived data — safe to recompute at any time. */
   forecast: jsonb("forecast").$type<Forecast | null>(),
@@ -37,7 +42,7 @@ export const sessionPlayers = pgTable(
   {
     sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
     playerId: uuid("player_id").notNull().references(() => players.id),
-    status: text("status").notNull().default("active"), // 'active' | 'left'
+    status: text("status").notNull().default("active"), // 'active' | 'paused' | 'left'
     /** Order of first arrival (tie-breaks, "who got here earlier"). */
     arrivalRank: integer("arrival_rank").notNull(),
     /** Game count when they last (re)joined — fair share counts from here. */

@@ -79,6 +79,10 @@ export interface PlanInput {
   /** Pins per planned step (index 0 = next game). */
   pins?: StepPins[];
   format?: Format;
+  /** Pairs who always play together on the same side (when both are available). */
+  fixedPairs?: [PlayerId, PlayerId][];
+  /** Games-per-person limit: people who reached it rest unless needed to fill a game; planning stops when everyone has. */
+  cap?: number;
   depth?: number;
   beam?: number;
   weights?: Partial<Weights>;
@@ -130,6 +134,8 @@ interface Hit {
 interface State {
   seq: number;
   played: Map<PlayerId, number>;
+  /** All games ever played in the session (not reset on rejoin). */
+  total: Map<PlayerId, number>;
   expected: Map<PlayerId, number>;
   restStreak: Map<PlayerId, number>;
   playStreak: Map<PlayerId, number>;
@@ -149,6 +155,7 @@ function emptyState(): State {
   return {
     seq: 0,
     played: new Map(),
+    total: new Map(),
     expected: new Map(),
     restStreak: new Map(),
     playStreak: new Map(),
@@ -167,6 +174,7 @@ function cloneState(s: State): State {
   return {
     seq: s.seq,
     played: new Map(s.played),
+    total: new Map(s.total),
     expected: new Map(s.expected),
     restStreak: new Map(s.restStreak),
     playStreak: new Map(s.playStreak),
@@ -205,6 +213,7 @@ function applyGame(st: State, g: HistoryGame, activeFrom: Record<PlayerId, numbe
     }
   }
   for (const id of players) {
+    st.total.set(id, (st.total.get(id) ?? 0) + 1);
     st.playedSince.set(id, seq);
     const others = new Set(players.filter((x) => x !== id));
     const prev = st.recent.get(id) ?? [];
@@ -249,6 +258,7 @@ function gameCost(
   W: Weights,
   rank: Record<PlayerId, number>,
   activeFrom: Record<PlayerId, number>,
+  fixed: Set<string>,
 ): number {
   const now = st.seq;
   const playing = new Set(g.players);
@@ -266,7 +276,8 @@ function gameCost(
     if ((st.expected.get(r) ?? 0) === 0 && (st.played.get(r) ?? 0) === 0) c += W.arrival * Math.max(0, 50 - (rank[r] ?? 50));
   }
   for (const p of g.players) c += W.playStreak * Math.max(0, (st.playStreak.get(p) ?? 0) - 1);
-  for (const t of [g.team1, g.team2]) if (t.length === 2) c += W.partner * repeatCost(st.partner, pairKey(t[0], t[1]), now);
+  for (const t of [g.team1, g.team2])
+    if (t.length === 2 && !fixed.has(pairKey(t[0], t[1]))) c += W.partner * repeatCost(st.partner, pairKey(t[0], t[1]), now);
   for (const a of g.team1) for (const b of g.team2) c += W.opponent * repeatCost(st.opp, pairKey(a, b), now);
   for (let i = 0; i < resting.length; i++)
     for (let j = i + 1; j < resting.length; j++)
@@ -339,6 +350,18 @@ function candidates(pool: PlayerId[], format: Format, pins: StepPins): Candidate
   return out;
 }
 
+/** Fixed partners: both or neither play, and always on the same side. */
+function respectsPairs(g: Candidate, pairs: [PlayerId, PlayerId][], pool: PlayerId[]): boolean {
+  for (const [a, b] of pairs) {
+    if (!pool.includes(a) || !pool.includes(b)) continue;
+    const ia = g.players.includes(a);
+    const ib = g.players.includes(b);
+    if (ia !== ib) return false;
+    if (ia && g.team1.includes(a) !== g.team1.includes(b)) return false;
+  }
+  return true;
+}
+
 /** For large groups, only consider the players most due to play (keeps search fast). */
 function shortlist(pool: PlayerId[], st: State, size: number, pins: StepPins, rank: Record<PlayerId, number>): PlayerId[] {
   const limit = size === 4 ? 10 : 8;
@@ -354,6 +377,15 @@ function shortlist(pool: PlayerId[], st: State, size: number, pins: StepPins, ra
         (rank[a] ?? 0) - (rank[b] ?? 0),
     )
     .slice(0, limit);
+}
+
+function withPartners(list: PlayerId[], pool: PlayerId[], pairs: [PlayerId, PlayerId][]): PlayerId[] {
+  const out = new Set(list);
+  for (const [a, b] of pairs) {
+    if (out.has(a) && pool.includes(b)) out.add(b);
+    if (out.has(b) && pool.includes(a)) out.add(a);
+  }
+  return [...out];
 }
 
 // ─── planning ───────────────────────────────────────────────────────────────
@@ -391,6 +423,20 @@ export function planNext(input: PlanInput): PlannedGame[] {
   const waitAll = input.waitFor ?? {};
   // Waiting lines only matter for people who are still in line.
   const avail = input.available;
+  const pairs = (input.fixedPairs ?? []).filter(([a, b]) => a !== b);
+  const fixedSet = new Set(pairs.map(([a, b]) => pairKey(a, b)));
+  const size = format === "singles" ? 2 : 4;
+  /** With a games-per-person limit: who can still be picked (topped up with the fewest-games people if short). */
+  const capPool = (rot: PlayerId[], st: State): PlayerId[] | null => {
+    if (!input.cap) return rot;
+    const under = rot.filter((id) => (st.total.get(id) ?? 0) < input.cap!);
+    if (under.length === 0) return null; // everyone reached the limit
+    if (under.length >= size) return under;
+    const fillers = rot
+      .filter((id) => !under.includes(id))
+      .sort((a, b) => (st.total.get(a) ?? 0) - (st.total.get(b) ?? 0) || (rank[a] ?? 0) - (rank[b] ?? 0));
+    return [...under, ...fillers.slice(0, size - under.length)];
+  };
 
   let beamWidth = input.beam ?? 24;
   let frontier: Node[] = [{ games: [], state: base, cost: 0, waitFor: waitAll, due: [] }];
@@ -402,11 +448,16 @@ export function planNext(input: PlanInput): PlannedGame[] {
       const pins: StepPins = node.due.length
         ? { ...stepPins, mustPlay: Array.from(new Set([...(stepPins.mustPlay ?? []), ...node.due])) }
         : stepPins;
-      const rotation = eligibleNow(avail, node.waitFor);
+      const capped = capPool(eligibleNow(avail, node.waitFor), node.state);
+      if (!capped) continue; // limit reached on this path
+      const rotation = capped;
       const pool = d === 0 && input.busy?.length ? rotation.filter((id) => !input.busy!.includes(id)) : rotation;
-      const size = format === "singles" ? 2 : 4;
-      const searchPool = pins.locked ? pool : shortlist(pool, node.state, size, pins, rank);
+      const searchPool = pins.locked ? pool : withPartners(shortlist(pool, node.state, size, pins, rank), pool, pairs);
       let cands = candidates(searchPool, format, pins);
+      if (pairs.length && !pins.locked) {
+        const ok = cands.filter((g) => respectsPairs(g, pairs, pool));
+        if (ok.length) cands = ok;
+      }
       if (W.fairSlack > 0 && !pins.locked && cands.length > 1) {
         const st0 = node.state;
         const def = (id: PlayerId) => (st0.expected.get(id) ?? 0) - (st0.played.get(id) ?? 0);
@@ -419,7 +470,7 @@ export function planNext(input: PlanInput): PlannedGame[] {
       if (cands.length === 0) continue;
       if (cands.length > 1500) beamWidth = Math.min(beamWidth, 8);
       const scored = cands
-        .map((g) => ({ g, c: gameCost(g, rotation, node.state, W, rank, activeFrom) + rand() * 1e-3 }))
+        .map((g) => ({ g, c: gameCost(g, rotation, node.state, W, rank, activeFrom, fixedSet) + rand() * 1e-3 }))
         .sort((x, y) => x.c - y.c)
         .slice(0, beamWidth);
       for (const { g, c } of scored) {

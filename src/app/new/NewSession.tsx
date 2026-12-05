@@ -5,10 +5,27 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
 import { presetById } from "@/lib/presets";
-import { Button, SectionTitle } from "@/components/ui";
+import { Button, Card, SectionTitle } from "@/components/ui";
 
 const fetcher = (u: string) => fetch(u).then((r) => r.json());
 const key = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+
+type LimitType = "none" | "perPlayer" | "total";
+
+function Stepper({ value, set, min = 1, max = 99, label }: { value: number; set: (n: number) => void; min?: number; max?: number; label?: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Button size="md" onClick={() => set(Math.max(min, value - 1))} aria-label={`fewer ${label ?? ""}`}>
+        −
+      </Button>
+      <span className="w-10 text-center text-xl font-bold tabular-nums">{value}</span>
+      <Button size="md" onClick={() => set(Math.min(max, value + 1))} aria-label={`more ${label ?? ""}`}>
+        +
+      </Button>
+      {label && <span className="text-sm text-muted">{label}</span>}
+    </div>
+  );
+}
 
 export default function NewSession() {
   const params = useSearchParams();
@@ -20,13 +37,23 @@ export default function NewSession() {
   const [draft, setDraft] = useState("");
   const [format, setFormat] = useState(preset.format);
   const [courts, setCourts] = useState(preset.courts);
-  const [scoring, setScoring] = useState({ win: 3, draw: 1, loss: 0 });
-  const [showMore, setShowMore] = useState(false);
+  const [scoring, setScoring] = useState(preset.scoring);
+  const [pairs, setPairs] = useState<[string, string][]>([]);
+  const [pairA, setPairA] = useState("");
+  const [pairB, setPairB] = useState("");
+  const [limitType, setLimitType] = useState<LimitType>("none");
+  const [perPlayer, setPerPlayer] = useState(3);
+  const [totalGames, setTotalGames] = useState(10);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const hereKeys = useMemo(() => new Set(here.map(key)), [here]);
-  const toggle = (name: string) => setHere((h) => (hereKeys.has(key(name)) ? h.filter((x) => key(x) !== key(name)) : [...h, name]));
+  const toggle = (name: string) => {
+    if (hereKeys.has(key(name))) {
+      setHere((h) => h.filter((x) => key(x) !== key(name)));
+      setPairs((ps) => ps.filter(([a, b]) => key(a) !== key(name) && key(b) !== key(name)));
+    } else setHere((h) => [...h, name]);
+  };
   const addDraft = () => {
     const n = draft.trim().replace(/\s+/g, " ");
     if (!n) return;
@@ -34,14 +61,21 @@ export default function NewSession() {
     setDraft("");
   };
 
-  const min = format === "singles" ? 2 : 3;
+  const paired = new Set(pairs.flat().map(key));
+  const unpaired = here.filter((n) => !paired.has(key(n)));
+  const doubles = format === "doubles";
+  const min = doubles ? 3 : 2;
+  const gameLimit = limitType === "perPlayer" ? { type: "perPlayer", n: perPlayer } : limitType === "total" ? { type: "total", n: totalGames } : null;
+  const onCourt = Math.min(courts, Math.max(1, Math.floor(here.length / (doubles ? 4 : 2)))) * (doubles ? 4 : 2);
+  const resting = Math.max(0, here.length - onCourt);
+
   const start = async () => {
     setSaving(true);
     setError(null);
     const res = await fetch("/api/sessions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preset: preset.id, format, courts, scoring, players: here }),
+      body: JSON.stringify({ preset: preset.id, format, courts, scoring, players: here, fixedPairs: doubles ? pairs : [], gameLimit }),
     });
     const body = await res.json();
     if (!res.ok) {
@@ -56,19 +90,23 @@ export default function NewSession() {
   const matching = draft.trim() ? suggestions.filter((p) => key(p.name).includes(key(draft))).slice(0, 6) : [];
 
   return (
-    <main className="mx-auto max-w-md px-4 pb-32">
+    <main className="mx-auto max-w-md px-4 pb-40">
       <header className="pt-6 pb-2 flex items-center gap-3">
         <Link href="/" className="h-9 w-9 grid place-items-center rounded-full hover:bg-black/5" aria-label="Back">
           ‹
         </Link>
-        <div>
+        <div className="flex-1">
           <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-court">
             {preset.emoji} {preset.label}
           </div>
           <h1 className="text-2xl font-black tracking-tight">Who’s here?</h1>
         </div>
+        <div className="text-right">
+          <div className="text-3xl font-black tabular-nums leading-none">{here.length}</div>
+          <div className="text-[11px] text-muted">players</div>
+        </div>
       </header>
-      <p className="text-muted text-sm px-1">Tap people in the order they arrived. Late arrivals can be added during the session.</p>
+      <p className="text-muted text-sm px-1">Tap people in the order they arrived. You can add or pause people during the session.</p>
 
       <form
         className="mt-4 flex gap-2"
@@ -91,7 +129,14 @@ export default function NewSession() {
       {matching.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-2">
           {matching.map((p) => (
-            <button key={p.id} onClick={() => { toggle(p.name); setDraft(""); }} className="rounded-full border border-line bg-card px-3 py-1.5 text-sm font-medium">
+            <button
+              key={p.id}
+              onClick={() => {
+                toggle(p.name);
+                setDraft("");
+              }}
+              className="rounded-full border border-line bg-card px-3 py-1.5 text-sm font-medium"
+            >
               + {p.name}
             </button>
           ))}
@@ -100,7 +145,7 @@ export default function NewSession() {
 
       {here.length > 0 && (
         <>
-          <SectionTitle right={<span className="text-xs text-muted">{here.length} here</span>}>Here now · arrival order</SectionTitle>
+          <SectionTitle>Here now · arrival order</SectionTitle>
           <ol className="flex flex-wrap gap-2">
             {here.map((n, i) => (
               <li key={key(n)}>
@@ -142,33 +187,128 @@ export default function NewSession() {
               </button>
             ))}
           </div>
-          <SectionTitle>{preset.courtWord}s at the same time</SectionTitle>
-          <div className="flex items-center gap-3">
-            <Button size="md" onClick={() => setCourts((c) => Math.max(1, c - 1))} aria-label="Fewer">−</Button>
-            <span className="w-8 text-center text-xl font-bold tabular-nums">{courts}</span>
-            <Button size="md" onClick={() => setCourts((c) => Math.min(20, c + 1))} aria-label="More">+</Button>
-          </div>
+          <SectionTitle>{preset.courtWord}s</SectionTitle>
+          <Stepper value={courts} set={setCourts} max={20} label={`${preset.courtWord}${courts === 1 ? "" : "s"} at the same time`} />
         </>
       )}
 
-      <button onClick={() => setShowMore((s) => !s)} className="mt-6 text-sm font-semibold text-muted underline underline-offset-4">
-        {showMore ? "Hide scoring" : "Scoring: win 3 · draw 1 · loss 0"}
-      </button>
-      {showMore && (
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {(["win", "draw", "loss"] as const).map((k) => (
-            <label key={k} className="text-xs font-semibold text-muted capitalize">
-              {k}
-              <input
-                type="number"
-                inputMode="numeric"
-                value={scoring[k]}
-                onChange={(e) => setScoring((s) => ({ ...s, [k]: Number(e.target.value) || 0 }))}
-                className="mt-1 w-full h-11 rounded-xl border border-line bg-card px-3 text-base text-ink"
-              />
-            </label>
-          ))}
-        </div>
+      {doubles && here.length >= 4 && (
+        <>
+          <SectionTitle right={<span className="text-[11px] text-muted">optional</span>}>Fixed pairs</SectionTitle>
+          <p className="text-xs text-muted px-1 -mt-1 mb-2">They always play together on the same side.</p>
+          {pairs.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-2">
+              {pairs.map(([a, b]) => (
+                <button
+                  key={`${a}|${b}`}
+                  onClick={() => setPairs((ps) => ps.filter(([x, y]) => !(x === a && y === b)))}
+                  className="rounded-full bg-court text-white px-3 py-1.5 text-sm font-semibold"
+                >
+                  {a} + {b} <span className="text-white/60">×</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {unpaired.length >= 2 && (
+            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+              <select value={pairA} onChange={(e) => setPairA(e.target.value)} className="h-11 rounded-xl border border-line bg-card px-2 text-sm">
+                <option value="">First…</option>
+                {unpaired.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+              <select value={pairB} onChange={(e) => setPairB(e.target.value)} className="h-11 rounded-xl border border-line bg-card px-2 text-sm">
+                <option value="">Second…</option>
+                {unpaired
+                  .filter((n) => n !== pairA)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+              </select>
+              <Button
+                disabled={!pairA || !pairB || pairA === pairB}
+                onClick={() => {
+                  setPairs((ps) => [...ps, [pairA, pairB]]);
+                  setPairA("");
+                  setPairB("");
+                }}
+              >
+                Pair
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      <SectionTitle>How long</SectionTitle>
+      <div className="grid grid-cols-3 gap-2">
+        {(
+          [
+            ["none", "Keep rotating"],
+            ["perPlayer", "Games each"],
+            ["total", "Total games"],
+          ] as [LimitType, string][]
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            onClick={() => setLimitType(id)}
+            className={`h-11 rounded-xl border text-sm font-semibold ${limitType === id ? "bg-ink text-white border-ink" : "bg-card border-line"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 px-1">
+        {limitType === "none" && <p className="text-xs text-muted">No end — the app keeps suggesting fair, fresh games until you stop.</p>}
+        {limitType === "perPlayer" && <Stepper value={perPlayer} set={setPerPlayer} label="games for each person" />}
+        {limitType === "total" && <Stepper value={totalGames} set={setTotalGames} max={200} label="games in total" />}
+      </div>
+
+      <SectionTitle>Points</SectionTitle>
+      <div className="grid grid-cols-3 gap-2">
+        {(["win", "draw", "loss"] as const).map((k) => (
+          <label key={k} className="text-xs font-semibold text-muted capitalize">
+            {k}
+            <input
+              type="number"
+              inputMode="decimal"
+              value={scoring[k]}
+              onChange={(e) => setScoring((s) => ({ ...s, [k]: Number(e.target.value) || 0 }))}
+              className="mt-1 w-full h-11 rounded-xl border border-line bg-card px-3 text-base text-ink"
+            />
+          </label>
+        ))}
+      </div>
+
+      {here.length >= min && (
+        <>
+          <SectionTitle>Summary</SectionTitle>
+          <Card className="p-4 text-sm space-y-1">
+            <p>
+              <b>{here.length} players</b> · {format} · {courts} {preset.courtWord}
+              {courts === 1 ? "" : "s"}
+            </p>
+            <p className="text-muted">
+              {onCourt} on {preset.courtWord}
+              {courts === 1 ? "" : "s"}, {resting} resting each game
+            </p>
+            {doubles && pairs.length > 0 && (
+              <p className="text-muted">
+                Fixed: {pairs.map(([a, b]) => `${a} + ${b}`).join(", ")}
+              </p>
+            )}
+            <p className="text-muted">
+              {limitType === "none" ? "Keep rotating, no end" : limitType === "perPlayer" ? `Until everyone has played ${perPlayer} games` : `${totalGames} games in total`}
+            </p>
+            <p className="text-muted">
+              Points: win {scoring.win} · draw {scoring.draw} · loss {scoring.loss}
+            </p>
+          </Card>
+        </>
       )}
 
       <div className="fixed bottom-0 inset-x-0 bg-gradient-to-t from-paper via-paper to-transparent pt-6 pb-5 px-4">

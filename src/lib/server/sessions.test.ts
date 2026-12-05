@@ -129,4 +129,56 @@ describe("badminton session end to end", () => {
     const v3 = await runCommand(code, { type: "finishGame", gameId: g.id, score1: 20, score2: 20 });
     expect(v3.games[0].result).toBe("draw");
   });
+
+  it("badminton scores win 1 · draw 1 · loss 0 by default", async () => {
+    const code = await createSession({ preset: "badminton", players: ["W1", "W2", "W3", "W4"] });
+    expect((await getSession(code))!.session.scoring).toEqual({ win: 1, draw: 1, loss: 0 });
+    const other = await createSession({ preset: "tennis", players: ["T1", "T2", "T3", "T4"] });
+    expect((await getSession(other))!.session.scoring).toEqual({ win: 3, draw: 1, loss: 0 });
+  });
+
+  it("pause: out of the rotation with no catch-up, resume puts them straight back", async () => {
+    const code = await createSession({ players: ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"] });
+    let v = (await getSession(code))!;
+    const q6 = v.players.find((p) => p.name === "Q6")!.id;
+    v = await runCommand(code, { type: "pausePlayer", playerId: q6, value: true });
+    expect(v.forecast!.games.flatMap(gamePlayers)).not.toContain(q6);
+    for (let i = 0; i < 3; i++) await playNext(code);
+    v = await runCommand(code, { type: "pausePlayer", playerId: q6, value: false });
+    expect(v.players.find((p) => p.id === q6)!.status).toBe("active");
+    expect(v.players.find((p) => p.id === q6)!.waitFor).toEqual([]); // not sent to the back of the line
+    expect(v.forecast!.games.flatMap(gamePlayers)).toContain(q6);
+  });
+
+  it("fixed pairs from setup always play together", async () => {
+    const code = await createSession({ players: ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8"], fixedPairs: [["F1", "F2"]] });
+    const v0 = (await getSession(code))!;
+    const [a, b] = v0.session.fixedPairs[0];
+    for (let i = 0; i < 6; i++) await playNext(code);
+    const v = (await getSession(code))!;
+    for (const g of v.games) {
+      const all = gamePlayers(g);
+      expect(all.includes(a)).toBe(all.includes(b));
+      if (all.includes(a)) expect(g.team1.includes(a)).toBe(g.team1.includes(b));
+    }
+  });
+
+  it("games-per-person limit ends the session once everyone has played their games", async () => {
+    const code = await createSession({ players: ["L1", "L2", "L3", "L4", "L5", "L6"], gameLimit: { type: "perPlayer", n: 2 } });
+    let v = (await getSession(code))!;
+    let guard = 0;
+    while (v.forecast!.games.length && guard++ < 10) v = (await playNext(code)).v;
+    for (const p of v.players) expect(gamePlayers({ team1: [], team2: [] }).length + v.games.filter((g) => gamePlayers(g).includes(p.id)).length).toBeGreaterThanOrEqual(2);
+    expect(v.games.length).toBe(3); // 6 × 2 = 12 spots = 3 games
+    expect(v.forecast!.games).toEqual([]);
+  });
+
+  it("total-games limit stops after that many games", async () => {
+    const code = await createSession({ players: ["G1", "G2", "G3", "G4", "G5"], gameLimit: { type: "total", n: 2 } });
+    let v = (await getSession(code))!;
+    expect(v.forecast!.games).toHaveLength(2);
+    await playNext(code);
+    v = (await playNext(code)).v;
+    expect(v.forecast!.games).toEqual([]);
+  });
 });

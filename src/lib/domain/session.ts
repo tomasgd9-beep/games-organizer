@@ -17,6 +17,8 @@ export interface SessionInfo {
   scoring: { win: number; draw: number; loss: number };
   nextOverride: { team1: string[]; team2: string[] } | null;
   avoid: string[];
+  fixedPairs: [string, string][];
+  gameLimit: { type: "perPlayer" | "total"; n: number } | null;
   version: number;
   createdAt: string;
 }
@@ -24,7 +26,7 @@ export interface SessionInfo {
 export interface SessionPlayer {
   id: string;
   name: string;
-  status: "active" | "left";
+  status: "active" | "paused" | "left";
   arrivalRank: number;
   joinedSeq: number;
   waitFor: string[];
@@ -79,6 +81,45 @@ export function onCourt(v: SessionView): Set<string> {
 
 export function activePlayers(v: SessionView): SessionPlayer[] {
   return v.players.filter((p) => p.status === "active").sort((a, b) => a.arrivalRank - b.arrivalRank);
+}
+
+/** Everyone still in the session, including people on a pause. */
+export function presentPlayers(v: SessionView): SessionPlayer[] {
+  return v.players.filter((p) => p.status !== "left").sort((a, b) => a.arrivalRank - b.arrivalRank);
+}
+
+export function gamesPlayed(v: SessionView, id: string): number {
+  return v.games.filter((g) => g.status !== "void" && gamePlayers(g).includes(id)).length;
+}
+
+/** Fixed pairs where both people are currently in the rotation. */
+export function activePairs(v: SessionView): [string, string][] {
+  const ids = new Set(activePlayers(v).map((p) => p.id));
+  return v.session.fixedPairs.filter(([a, b]) => ids.has(a) && ids.has(b));
+}
+
+export function partnerOf(v: SessionView, id: string): string | null {
+  const pair = v.session.fixedPairs.find(([a, b]) => a === id || b === id);
+  return pair ? (pair[0] === id ? pair[1] : pair[0]) : null;
+}
+
+export interface LimitStatus {
+  type: "perPlayer" | "total";
+  n: number;
+  /** Games still to play (total) or people still below the limit (perPlayer). */
+  remaining: number;
+  complete: boolean;
+}
+
+export function limitStatus(v: SessionView): LimitStatus | null {
+  const l = v.session.gameLimit;
+  if (!l) return null;
+  if (l.type === "total") {
+    const remaining = Math.max(0, l.n - liveGames(v).length);
+    return { ...l, remaining, complete: remaining === 0 && playingGames(v).length === 0 };
+  }
+  const below = activePlayers(v).filter((p) => gamesPlayed(v, p.id) < l.n).length;
+  return { ...l, remaining: below, complete: below === 0 && playingGames(v).length === 0 };
 }
 
 /** Active players still waiting in line (back-of-line arrivals). */
@@ -139,22 +180,28 @@ export function buildPlanInput(v: SessionView, opts: PlanOptions = {}): PlanInpu
     busy,
     pins,
     format: v.session.format,
-    depth: opts.depth ?? 3,
+    fixedPairs: activePairs(v),
+    cap: v.session.gameLimit?.type === "perPlayer" ? v.session.gameLimit.n : undefined,
+    depth: Math.min(
+      opts.depth ?? 3,
+      v.session.gameLimit?.type === "total" ? Math.max(0, v.session.gameLimit.n - liveGames(v).length) : 99,
+    ),
     seed: v.session.id,
   };
 }
 
 export function computeForecast(v: SessionView, opts: PlanOptions = {}): PlannedGame[] {
-  const minPlayers = v.session.format === "singles" ? 2 : 2;
-  if (rotation(v).length < minPlayers && !v.session.nextOverride) return [];
-  return planNext(buildPlanInput(v, opts));
+  if (rotation(v).length < 2 && !v.session.nextOverride) return [];
+  const input = buildPlanInput(v, opts);
+  if (input.depth === 0) return [];
+  return planNext(input);
 }
 
 export { lineupKey };
 
 // ─── player status for the UI ───────────────────────────────────────────────
 
-export type PlayerState = "playing" | "next" | "resting" | "in-line" | "left";
+export type PlayerState = "playing" | "next" | "resting" | "in-line" | "paused" | "left";
 
 export function playerStates(v: SessionView): Map<string, PlayerState> {
   const out = new Map<string, PlayerState>();
@@ -163,6 +210,7 @@ export function playerStates(v: SessionView): Map<string, PlayerState> {
   const line = new Set(inLine(v).map((p) => p.id));
   for (const p of v.players) {
     if (p.status === "left") out.set(p.id, "left");
+    else if (p.status === "paused") out.set(p.id, "paused");
     else if (court.has(p.id)) out.set(p.id, "playing");
     else if (next.has(p.id)) out.set(p.id, "next");
     else if (line.has(p.id)) out.set(p.id, "in-line");
@@ -183,7 +231,7 @@ export function resultFromScore(score1: number | null, score2: number | null): R
 export interface Standing {
   id: string;
   name: string;
-  status: "active" | "left";
+  status: "active" | "paused" | "left";
   gp: number;
   w: number;
   d: number;

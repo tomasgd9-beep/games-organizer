@@ -162,4 +162,38 @@ describe("pins and ad-hoc", () => {
     planNext({ history: simulate(9, 6), available: ids(20) });
     expect(performance.now() - t).toBeLessThan(3000);
   });
+
+  it("fixed pairs always play together on the same side, and rotation stays fair", () => {
+    const players = ids(8);
+    const fixedPairs: [string, string][] = [["A", "B"], ["C", "D"]];
+    const h: HistoryGame[] = [];
+    while (h.length < 16) h.push(planNext({ history: h, available: players, fixedPairs, seed: "p" })[0]);
+    for (const g of h)
+      for (const [a, b] of fixedPairs) {
+        const all = [...g.team1, ...g.team2];
+        expect(all.includes(a)).toBe(all.includes(b));
+        if (all.includes(a)) expect(g.team1.includes(a)).toBe(g.team1.includes(b));
+      }
+    expect(rotationMetrics(h, players).gamesSpread).toBeLessThanOrEqual(1);
+  });
+
+  it("a pair splits normally when one of them isn't available", () => {
+    const g = planNext({ history: [], available: ["A", "C", "D", "E", "F"], fixedPairs: [["A", "B"]] });
+    expect(g).toHaveLength(3);
+  });
+
+  it("games-per-person limit: everyone reaches it, then planning stops", () => {
+    const players = ids(6);
+    const h: HistoryGame[] = [];
+    for (let i = 0; i < 20; i++) {
+      const [g] = planNext({ history: h, available: players, cap: 3, seed: "c" });
+      if (!g) break;
+      h.push(g);
+    }
+    const counts = players.map((p) => h.filter((g) => [...g.team1, ...g.team2].includes(p)).length);
+    expect(Math.min(...counts)).toBe(3);
+    expect(Math.max(...counts)).toBeLessThanOrEqual(4);
+    expect(h.length).toBe(5); // 6 people × 3 games = 18 spots → 5 games of 4
+    expect(planNext({ history: h, available: players, cap: 3 })).toEqual([]);
+  });
 });

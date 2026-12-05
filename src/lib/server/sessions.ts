@@ -58,10 +58,12 @@ export async function loadView(q: Q, code: string): Promise<SessionView | null> 
       scoring: s.scoring,
       nextOverride: s.nextOverride ?? null,
       avoid: s.avoid ?? [],
+      fixedPairs: s.fixedPairs ?? [],
+      gameLimit: s.gameLimit ?? null,
       version: s.version,
       createdAt: s.createdAt.toISOString(),
     },
-    players: sp.map((p) => ({ ...p, status: p.status as "active" | "left" })),
+    players: sp.map((p) => ({ ...p, status: p.status as "active" | "paused" | "left" })),
     games: gs.map((g) => ({
       id: g.id,
       seq: g.seq,
@@ -125,7 +127,20 @@ export interface CreateInput {
   format?: "doubles" | "singles";
   courts?: number;
   scoring?: { win: number; draw: number; loss: number };
+  /** Pairs of names (must also be in players). */
+  fixedPairs?: [string, string][];
+  gameLimit?: { type: "perPlayer" | "total"; n: number } | null;
   players: string[];
+}
+
+export const DEFAULT_SCORING: Record<string, { win: number; draw: number; loss: number }> = {
+  badminton: { win: 1, draw: 1, loss: 0 },
+};
+const scoringFor = (preset: string) => DEFAULT_SCORING[preset] ?? { win: 3, draw: 1, loss: 0 };
+
+function cleanLimit(l: CreateInput["gameLimit"]) {
+  if (!l || !Number.isInteger(l.n) || l.n < 1 || l.n > 999) return null;
+  return { type: l.type === "total" ? "total" : "perPlayer", n: l.n } as const;
 }
 
 export async function createSession(input: CreateInput): Promise<string> {
@@ -150,14 +165,27 @@ export async function createSession(input: CreateInput): Promise<string> {
         preset,
         format: input.format ?? "doubles",
         courts: Math.min(20, Math.max(1, input.courts ?? 1)),
-        scoring: input.scoring ?? { win: 3, draw: 1, loss: 0 },
+        scoring: input.scoring ?? scoringFor(preset),
+        gameLimit: cleanLimit(input.gameLimit),
       })
       .returning({ id: sessions.id });
     let rank = 0;
+    const idByKey = new Map<string, string>();
     for (const n of names) {
       const p = await upsertPlayer(tx, n);
+      idByKey.set(nameKey(n), p.id);
       await tx.insert(sessionPlayers).values({ sessionId: s.id, playerId: p.id, arrivalRank: rank++, joinedSeq: 0 });
     }
+    const used = new Set<string>();
+    const pairs: [string, string][] = [];
+    for (const [a, b] of input.fixedPairs ?? []) {
+      const ia = idByKey.get(nameKey(a));
+      const ib = idByKey.get(nameKey(b));
+      if (!ia || !ib || ia === ib || used.has(ia) || used.has(ib)) continue;
+      used.add(ia).add(ib);
+      pairs.push([ia, ib]);
+    }
+    if (pairs.length) await tx.update(sessions).set({ fixedPairs: pairs }).where(eq(sessions.id, s.id));
     return code;
   });
 }
@@ -185,7 +213,11 @@ function validateLineup(v: SessionView, team1: string[], team2: string[]) {
   if (team1.length < 1 || team2.length < 1 || team1.length > 2 || team2.length > 2) throw new CommandError("Each side needs 1 or 2 players");
   if (new Set(all).size !== all.length) throw new CommandError("Someone is on both sides");
   const active = new Set(activePlayers(v).map((p) => p.id));
-  for (const id of all) if (!active.has(id)) throw new CommandError("That player isn't in the session");
+  for (const id of all)
+    if (!active.has(id)) {
+      const p = v.players.find((x) => x.id === id);
+      throw new CommandError(p?.status === "paused" ? `${p.name} is paused — resume them first` : "That player isn't in the session");
+    }
 }
 
 function finishFields(c: { score1?: number | null; score2?: number | null; draw?: boolean }) {
@@ -218,6 +250,10 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       const existing = v.players.find((x) => x.id === p.id);
       const waitFor = gameCount > 0 ? waitingNow().filter((id) => id !== p.id) : [];
       if (existing?.status === "active") throw new CommandError(`${p.name} is already here`);
+      if (existing?.status === "paused") {
+        await tx.update(sessionPlayers).set({ status: "active" }).where(sp(p.id));
+        return;
+      }
       if (existing) {
         await tx.update(sessionPlayers).set({ status: "active", joinedSeq: gameCount, waitFor, skipNext: false, playNext: false }).where(sp(p.id));
       } else {
@@ -237,6 +273,32 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
         await tx.update(sessions).set({ nextOverride: null }).where(eq(sessions.id, sid));
       return;
     }
+    case "pausePlayer": {
+      const p = findPlayer(c.playerId);
+      if (p.status === "left") throw new CommandError("They've left the session — add them back instead");
+      if (c.value && onCourt(v).has(p.id)) throw new CommandError("Finish their game first");
+      await tx
+        .update(sessionPlayers)
+        .set({ status: c.value ? "paused" : "active", skipNext: false, playNext: false })
+        .where(sp(p.id));
+      if (c.value && v.session.nextOverride && gamePlayers(v.session.nextOverride).includes(p.id))
+        await tx.update(sessions).set({ nextOverride: null }).where(eq(sessions.id, sid));
+      return;
+    }
+    case "setPair": {
+      findPlayer(c.a);
+      findPlayer(c.b);
+      if (c.a === c.b) throw new CommandError("Pick two different people");
+      const rest = v.session.fixedPairs.filter(([x, y]) => ![c.a, c.b].includes(x) && ![c.a, c.b].includes(y));
+      await tx.update(sessions).set({ fixedPairs: [...rest, [c.a, c.b]] }).where(eq(sessions.id, sid));
+      return;
+    }
+    case "clearPair":
+      await tx
+        .update(sessions)
+        .set({ fixedPairs: v.session.fixedPairs.filter(([x, y]) => x !== c.playerId && y !== c.playerId) })
+        .where(eq(sessions.id, sid));
+      return;
     case "setSkip":
       findPlayer(c.playerId);
       await tx.update(sessionPlayers).set({ skipNext: c.value, ...(c.value ? { playNext: false } : {}) }).where(sp(c.playerId));
@@ -318,6 +380,7 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       if (c.courts) set.courts = Math.min(20, Math.max(1, Math.floor(c.courts)));
       if (c.format) set.format = c.format;
       if (c.scoring) set.scoring = c.scoring;
+      if (c.gameLimit !== undefined) set.gameLimit = cleanLimit(c.gameLimit);
       await tx.update(sessions).set(set).where(eq(sessions.id, sid));
       return;
     }

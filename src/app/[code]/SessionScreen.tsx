@@ -11,7 +11,10 @@ import {
   courtsFull,
   gamePlayers,
   inLine,
+  limitStatus,
+  partnerOf,
   playerStates,
+  presentPlayers,
   playingGames,
   standings,
   type Game,
@@ -131,7 +134,7 @@ function Header({ view }: { view: SessionView }) {
 function TabBar({ tab, setTab, view }: { tab: Tab; setTab: (t: Tab) => void; view: SessionView }) {
   const items: [Tab, string, string][] = [
     ["play", "Play", "▶"],
-    ["players", `Players (${activePlayers(view).length})`, "◎"],
+    ["players", `Players (${presentPlayers(view).length})`, "◎"],
     ["standings", "Standings", "≡"],
     ["games", "Games", "⟲"],
   ];
@@ -156,31 +159,6 @@ function TabBar({ tab, setTab, view }: { tab: Tab; setTab: (t: Tab) => void; vie
 
 // ─── score entry ────────────────────────────────────────────────────────────
 
-function ScoreSide({ team, value, set, color, names }: { team: string[]; value: string; set: (v: string) => void; color: string; names: Map<string, string> }) {
-  const step = (d: number) => set(String(Math.max(0, (Number(value) || 0) + d)));
-  return (
-    <div className="flex items-center gap-2">
-      <span className={`h-2.5 w-2.5 rounded-full ${color}`} />
-      <TeamNames ids={team} names={names} className="flex-1 font-semibold truncate" />
-      <button className="h-10 w-10 rounded-lg border border-line text-lg" onClick={() => step(-1)} aria-label="minus">
-        −
-      </button>
-      <input
-        type="number"
-        inputMode="numeric"
-        value={value}
-        onChange={(e) => set(e.target.value.replace(/[^0-9]/g, "").slice(0, 3))}
-        className="h-10 w-14 rounded-lg border border-line text-center text-lg font-bold tabular-nums bg-paper"
-        placeholder="–"
-        aria-label="score"
-      />
-      <button className="h-10 w-10 rounded-lg border border-line text-lg" onClick={() => step(1)} aria-label="plus">
-        +
-      </button>
-    </div>
-  );
-}
-
 function ScoreEntry({
   game,
   names,
@@ -198,11 +176,43 @@ function ScoreEntry({
   const [s2, setS2] = useState(game.score2?.toString() ?? "");
   const n1 = s1 === "" ? null : Number(s1);
   const n2 = s2 === "" ? null : Number(s2);
+  const clean = (v: string) => v.replace(/[^0-9]/g, "").slice(0, 3);
   return (
-    <div className="space-y-2">
-      <ScoreSide team={game.team1} value={s1} set={setS1} color="bg-team-a" names={names} />
-      <ScoreSide team={game.team2} value={s2} set={setS2} color="bg-team-b" names={names} />
-      <div className="grid grid-cols-2 gap-2 pt-1">
+    <div>
+      <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3">
+        <label className="flex flex-col gap-2 min-w-0">
+          <span className="flex items-center gap-2 font-bold leading-tight">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-a" />
+            <TeamNames ids={game.team1} names={names} />
+          </span>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={s1}
+            onChange={(e) => setS1(clean(e.target.value))}
+            className="h-14 w-full rounded-xl border border-line bg-paper text-center text-2xl font-black tabular-nums"
+            placeholder="–"
+            aria-label="score side A"
+          />
+        </label>
+        <span className="pb-4 text-[11px] font-black text-muted tracking-widest">VS</span>
+        <label className="flex flex-col gap-2 min-w-0 text-right">
+          <span className="flex items-center justify-end gap-2 font-bold leading-tight">
+            <TeamNames ids={game.team2} names={names} />
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-b" />
+          </span>
+          <input
+            type="number"
+            inputMode="numeric"
+            value={s2}
+            onChange={(e) => setS2(clean(e.target.value))}
+            className="h-14 w-full rounded-xl border border-line bg-paper text-center text-2xl font-black tabular-nums"
+            placeholder="–"
+            aria-label="score side B"
+          />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2 pt-3">
         <Button variant="dark" disabled={busy || n1 == null || n2 == null} onClick={() => onSave({ score1: n1, score2: n2 })}>
           {saveLabel}
         </Button>
@@ -228,9 +238,29 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
   const skipping = activePlayers(view).filter((p) => p.skipNext);
   const priority = activePlayers(view).filter((p) => p.playNext && !p.skipNext);
   const courtWord = presetById(view.session.preset).courtWord;
+  const limit = limitStatus(view);
 
   return (
     <>
+      {limit && !limit.complete && (
+        <p className="mt-4 rounded-xl bg-court/10 text-court text-sm font-semibold px-3 py-2">
+          {limit.type === "perPlayer"
+            ? `${limit.n} games each · ${limit.remaining} ${limit.remaining === 1 ? "person" : "people"} still to get there`
+            : `${limit.n - limit.remaining} of ${limit.n} games started`}
+        </p>
+      )}
+      {limit?.complete && (
+        <Card className="mt-4 p-5 text-center border-court/40">
+          <div className="text-3xl">🏁</div>
+          <p className="mt-1 text-lg font-black">Session complete</p>
+          <p className="text-sm text-muted">
+            {limit.type === "perPlayer" ? `Everyone has played ${limit.n} games.` : `All ${limit.n} games played.`}
+          </p>
+          <Button className="mt-3" disabled={busy} onClick={() => send({ type: "updateSession", gameLimit: null })}>
+            Keep playing
+          </Button>
+        </Card>
+      )}
       {playing.length > 0 && <SectionTitle>On {courtWord}</SectionTitle>}
       <div className="space-y-3">
         {playing.map((g) => (
@@ -279,7 +309,7 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
             </button>
           )}
         </Card>
-      ) : (
+      ) : limit?.complete || (limit && playing.length > 0 && forecast.length === 0) ? null : (
         <Card className="p-5 text-center">
           <p className="font-semibold">Not enough people for a game</p>
           <Button className="mt-3" onClick={goPlayers}>
@@ -424,8 +454,29 @@ function LineupEditorBody({
   const valid = a.length >= 1 && b.length >= 1;
   const names = new Map(view.players.map((p) => [p.id, p.name]));
   return (
-    <Sheet open onClose={onClose} title="Pick the next game">
-      <p className="text-sm text-muted -mt-2 mb-3">Any shape works: 2v2, 2v1 or 1v1. It counts like any other game. Anyone left out goes first in the game after.</p>
+    <Sheet open onClose={onClose} title="Change the next game">
+      {initial && !view.session.nextOverride && (
+        <>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted mb-2">Skip someone</p>
+          <div className="flex flex-wrap gap-2">
+            {[...initial.team1, ...initial.team2].map((id) => (
+              <button
+                key={id}
+                disabled={busy}
+                onClick={async () => {
+                  if (await send({ type: "setSkip", playerId: id, value: true })) onClose();
+                }}
+                className="rounded-full border border-line bg-card px-3 py-2 text-sm font-semibold active:bg-black/5"
+              >
+                Skip {names.get(id)}
+              </button>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted">The app fills their spot. They play first in the game after.</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted mt-5 mb-2">Or pick the game yourself</p>
+        </>
+      )}
+      <p className="text-sm text-muted mb-3">Any shape works: 2v2, 2v1 or 1v1. It counts like any other game. Anyone left out plays first in the game after.</p>
       <div className="grid grid-cols-2 gap-2">
         <Slot team={a} color="bg-team-a" label="Side A" clear={() => setA([])} names={names} />
         <Slot team={b} color="bg-team-b" label="Side B" clear={() => setB([])} names={names} />
@@ -482,26 +533,52 @@ function LineupEditorBody({
 
 const rosterFetcher = (u: string) => fetch(u).then((r) => r.json());
 
+function playerStats(view: SessionView, id: string) {
+  const partners = new Map<string, number>();
+  const faced = new Map<string, number>();
+  for (const g of view.games) {
+    if (g.status !== "done") continue;
+    const mine = g.team1.includes(id) ? g.team1 : g.team2.includes(id) ? g.team2 : null;
+    if (!mine) continue;
+    const other = mine === g.team1 ? g.team2 : g.team1;
+    for (const p of mine) if (p !== id) partners.set(p, (partners.get(p) ?? 0) + 1);
+    for (const p of other) faced.set(p, (faced.get(p) ?? 0) + 1);
+  }
+  return { partners, faced };
+}
+
 function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy: boolean }) {
   const states = playerStates(view);
   const { data: roster } = useSWR<{ id: string; name: string }[]>("/api/players", rosterFetcher);
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [pairWith, setPairWith] = useState("");
+  const names = useNames(view);
+  const table = useMemo(() => new Map(standings(view).map((r, i) => [r.id, { ...r, place: i + 1 }])), [view]);
   const gamesBy = useMemo(() => {
     const m = new Map<string, number>();
     for (const g of view.games) if (g.status !== "void") for (const id of gamePlayers(g)) m.set(id, (m.get(id) ?? 0) + 1);
     return m;
   }, [view.games]);
-  const here = activePlayers(view);
+  const here = presentPlayers(view);
   const gone = view.players.filter((p) => p.status === "left");
-  const inSession = new Set(view.players.filter((p) => p.status === "active").map((p) => p.name.toLowerCase()));
+  const inSession = new Set(view.players.filter((p) => p.status !== "left").map((p) => p.name.toLowerCase()));
   const suggestions = (roster ?? []).filter((r) => !inSession.has(r.name.toLowerCase()));
   const sel = view.players.find((p) => p.id === selected);
+  const selRow = sel ? table.get(sel.id) : undefined;
+  const selStats = sel ? playerStats(view, sel.id) : null;
+  const selPartner = sel ? partnerOf(view, sel.id) : null;
+  const doubles = view.session.format === "doubles";
+  const close = () => {
+    setSelected(null);
+    setPairWith("");
+  };
 
   const label = (id: string) => {
     const p = view.players.find((x) => x.id === id)!;
     const st = states.get(id);
     if (st === "left") return <Pill tone="gray">Left</Pill>;
+    if (st === "paused") return <Pill tone="gray">Paused</Pill>;
     if (st === "playing") return <Pill tone="court">On court</Pill>;
     if (p.skipNext) return <Pill tone="amber">Skips next</Pill>;
     if (st === "next") return <Pill tone="lime">Next game</Pill>;
@@ -509,6 +586,11 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
     if (p.playNext) return <Pill tone="lime">Plays next</Pill>;
     return <Pill>Resting</Pill>;
   };
+  const listNames = (m: Map<string, number>) =>
+    [...m.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, n]) => `${names.get(id)}${n > 1 ? ` ×${n}` : ""}`)
+      .join(", ") || "—";
 
   return (
     <>
@@ -539,15 +621,24 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
       </form>
       <p className="mt-2 text-xs text-muted px-1">New arrivals join the back of the line: they play once everyone already waiting has had a game.</p>
 
-      <SectionTitle right={<span className="text-xs text-muted">tap for options</span>}>Here ({here.length})</SectionTitle>
+      <SectionTitle right={<span className="text-xs text-muted">tap for stats & options</span>}>Here ({here.length})</SectionTitle>
       <Card className="divide-y divide-line">
-        {here.map((p) => (
-          <button key={p.id} onClick={() => setSelected(p.id)} className="w-full flex items-center gap-3 px-4 py-3 text-left">
-            <span className="flex-1 font-semibold">{p.name}</span>
-            <span className="text-xs text-muted tabular-nums">{gamesBy.get(p.id) ?? 0} {(gamesBy.get(p.id) ?? 0) === 1 ? "game" : "games"}</span>
-            {label(p.id)}
-          </button>
-        ))}
+        {here.map((p) => {
+          const partner = partnerOf(view, p.id);
+          const row = table.get(p.id);
+          return (
+            <button key={p.id} onClick={() => setSelected(p.id)} className="w-full flex items-center gap-3 px-4 py-3 text-left">
+              <span className="flex-1 min-w-0">
+                <span className={`font-semibold ${p.status === "paused" ? "text-muted" : ""}`}>{p.name}</span>
+                {partner && <span className="ml-1.5 text-xs text-muted">+ {names.get(partner)}</span>}
+                <span className="block text-xs text-muted tabular-nums">
+                  {gamesBy.get(p.id) ?? 0} {(gamesBy.get(p.id) ?? 0) === 1 ? "game" : "games"} · {row?.pts ?? 0} pts
+                </span>
+              </span>
+              {label(p.id)}
+            </button>
+          );
+        })}
       </Card>
 
       {gone.length > 0 && (
@@ -556,7 +647,9 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
           <Card className="divide-y divide-line">
             {gone.map((p) => (
               <div key={p.id} className="flex items-center gap-3 px-4 py-3">
-                <span className="flex-1 font-semibold text-muted">{p.name}</span>
+                <button onClick={() => setSelected(p.id)} className="flex-1 text-left font-semibold text-muted">
+                  {p.name}
+                </button>
                 <Button size="sm" disabled={busy} onClick={() => send({ type: "addPlayer", name: p.name })}>
                   They’re back
                 </Button>
@@ -566,40 +659,109 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
         </>
       )}
 
-      <Sheet open={!!sel} onClose={() => setSelected(null)} title={sel?.name ?? ""}>
-        {sel && (
+      <Sheet open={!!sel} onClose={close} title={sel?.name ?? ""}>
+        {sel && selRow && selStats && (
           <div className="grid gap-2">
-            {states.get(sel.id) === "playing" ? (
-              <p className="text-sm text-muted">On court right now.</p>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              {[
+                [`#${selRow.place}`, "place"],
+                [selRow.pts, "points"],
+                [`${selRow.w}-${selRow.d}-${selRow.l}`, "W-D-L"],
+                [selRow.diff > 0 ? `+${selRow.diff}` : selRow.diff, "+/−"],
+              ].map(([v, l]) => (
+                <div key={l as string} className="rounded-xl bg-card border border-line py-2">
+                  <div className="text-lg font-black tabular-nums">{v}</div>
+                  <div className="text-[10px] uppercase tracking-wider text-muted">{l}</div>
+                </div>
+              ))}
+            </div>
+            <div className="rounded-xl bg-card border border-line p-3 text-sm space-y-1 mb-2">
+              <p>
+                <span className="text-muted">Played</span> <b>{selRow.gp}</b> {selRow.gp === 1 ? "game" : "games"}
+                {(gamesBy.get(sel.id) ?? 0) > selRow.gp ? ` (+1 on court)` : ""}
+              </p>
+              <p>
+                <span className="text-muted">Partners ({selStats.partners.size}):</span> {listNames(selStats.partners)}
+              </p>
+              <p>
+                <span className="text-muted">Faced ({selStats.faced.size}):</span> {listNames(selStats.faced)}
+              </p>
+            </div>
+
+            {sel.status === "left" ? (
+              <Button size="lg" variant="primary" disabled={busy} onClick={async () => (await send({ type: "addPlayer", name: sel.name })) && close()}>
+                They’re back
+              </Button>
+            ) : sel.status === "paused" ? (
+              <>
+                <Button size="lg" variant="primary" disabled={busy} onClick={async () => (await send({ type: "pausePlayer", playerId: sel.id, value: false })) && close()}>
+                  Resume
+                </Button>
+                <p className="text-xs text-muted -mt-1 mb-1 px-1">Back in the rotation right away. Games missed while paused aren’t owed.</p>
+              </>
+            ) : states.get(sel.id) === "playing" ? (
+              <p className="text-sm text-muted">On court right now — options open up after this game.</p>
             ) : (
               <>
-                <Button
-                  size="lg"
-                  disabled={busy}
-                  onClick={async () => (await send({ type: "setSkip", playerId: sel.id, value: !sel.skipNext })) && setSelected(null)}
-                >
+                <Button size="lg" disabled={busy} onClick={async () => (await send({ type: "setSkip", playerId: sel.id, value: !sel.skipNext })) && close()}>
                   {sel.skipNext ? "Undo skip" : "Skip my next turn"}
                 </Button>
                 <p className="text-xs text-muted -mt-1 mb-1 px-1">Rests now, plays first in the game after.</p>
-                <Button
-                  size="lg"
-                  disabled={busy}
-                  onClick={async () => (await send({ type: "setPlayNext", playerId: sel.id, value: !sel.playNext })) && setSelected(null)}
-                >
-                  {sel.playNext ? "Undo “put me in”" : "Put me in next game"}
+                <Button size="lg" disabled={busy} onClick={async () => (await send({ type: "setPlayNext", playerId: sel.id, value: !sel.playNext })) && close()}>
+                  {sel.playNext ? "Don’t prioritise next game" : "Put me in next game"}
                 </Button>
-                <p className="text-xs text-muted -mt-1 mb-1 px-1">Whoever loses their spot plays first in the game after.</p>
+                <p className="text-xs text-muted -mt-1 mb-1 px-1">{sel.playNext ? "They’re set to play first in the next game." : "Whoever loses their spot plays first in the game after."}</p>
+                <Button size="lg" disabled={busy} onClick={async () => (await send({ type: "pausePlayer", playerId: sel.id, value: true })) && close()}>
+                  Pause (taking a break)
+                </Button>
+                <p className="text-xs text-muted -mt-1 mb-1 px-1">Out of the rotation until resumed. No catch-up for games missed.</p>
               </>
             )}
-            <Button
-              variant="danger"
-              size="lg"
-              disabled={busy || states.get(sel.id) === "playing"}
-              onClick={async () => (await send({ type: "removePlayer", playerId: sel.id })) && setSelected(null)}
-            >
-              Remove from session
-            </Button>
-            <p className="text-xs text-muted px-1">Their results stay in the standings. If they come back they join the back of the line.</p>
+
+            {doubles && sel.status !== "left" && (
+              <div className="mt-2 rounded-xl border border-line bg-card p-3">
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted mb-2">Fixed partner</p>
+                {selPartner ? (
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold">Always with {names.get(selPartner)}</span>
+                    <Button size="sm" disabled={busy} onClick={() => send({ type: "clearPair", playerId: sel.id })}>
+                      Unpair
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[1fr_auto] gap-2">
+                    <select value={pairWith} onChange={(e) => setPairWith(e.target.value)} className="h-10 rounded-lg border border-line bg-paper px-2 text-sm">
+                      <option value="">Pick a partner…</option>
+                      {here
+                        .filter((p) => p.id !== sel.id && !partnerOf(view, p.id))
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </select>
+                    <Button size="sm" className="h-10" disabled={busy || !pairWith} onClick={async () => (await send({ type: "setPair", a: sel.id, b: pairWith })) && setPairWith("")}>
+                      Pair
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {sel.status !== "left" && (
+              <>
+                <Button
+                  variant="danger"
+                  size="lg"
+                  className="mt-2"
+                  disabled={busy || states.get(sel.id) === "playing"}
+                  onClick={async () => (await send({ type: "removePlayer", playerId: sel.id })) && close()}
+                >
+                  Remove from session
+                </Button>
+                <p className="text-xs text-muted px-1">For good. Results stay in the standings; if they come back they join the back of the line.</p>
+              </>
+            )}
           </div>
         )}
       </Sheet>
