@@ -15,6 +15,13 @@
       "when": 1796496860912,
       "tag": "0001_pairs_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796499493076,
+      "tag": "0002_cleanup_smoke_add_regulars",
+      "breakpoints": true
     }
   ]
 }
