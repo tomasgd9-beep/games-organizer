@@ -25,7 +25,7 @@ export default function Home() {
           <br />
           Fresh matchups.
         </h1>
-        <p className="mt-2 text-muted text-[15px]">Tell it who’s here. It works out who plays next — and re-plans every time something changes.</p>
+        <p className="mt-2 text-muted text-[15px]">Tell us who’s here. We’ll work out who plays next and re-plan every time something changes.</p>
       </header>
 
       <Link

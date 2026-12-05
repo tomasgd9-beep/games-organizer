@@ -250,6 +250,10 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
     return p;
   };
   const gameCount = liveGames(v).length;
+  /** The next game exactly as people see it on screen. */
+  const shownNext = () =>
+    (v.forecast?.version === v.session.version ? v.forecast.games[0] : undefined) ??
+    computeForecast(v, { previous: v.forecast?.games })[0];
   const waitingNow = () => {
     // Ahead of a new arrival: whoever is resting right now. During a game that's everyone not on court;
     // between games it's everyone who sat out the last game (those who just played aren't "waiting").
@@ -323,7 +327,7 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       await tx.update(sessionPlayers).set({ playNext: c.value, ...(c.value ? { skipNext: false } : {}) }).where(sp(c.playerId));
       return;
     case "reroll": {
-      const next = computeForecast(v)[0];
+      const next = shownNext();
       if (!next) throw new CommandError("Nothing to re-roll");
       await tx.update(sessions).set({ avoid: [...v.session.avoid, lineupKey(next.team1, next.team2)], nextOverride: null }).where(eq(sessions.id, sid));
       return;
@@ -354,7 +358,7 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       const usedCourts = new Set(v.games.filter((g) => g.status === "playing").map((g) => g.court));
       let courtNo = 1;
       while (usedCourts.has(courtNo)) courtNo++;
-      const forecastNext = computeForecast(v)[0];
+      const forecastNext = shownNext();
       const origin =
         !v.session.nextOverride && forecastNext && lineupKey(forecastNext.team1, forecastNext.team2) === lineupKey(c.team1, c.team2) ? "auto" : "custom";
       const seq = v.games.reduce((m, g) => Math.max(m, g.seq), 0) + 1;
