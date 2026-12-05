@@ -35,6 +35,8 @@ export interface Weights {
   meet: number;
   /** Hard fairness: never rest someone more than this many games behind anyone playing (0 = off). */
   fairSlack: number;
+  /** Exact same teams as an earlier game. */
+  lineup: number;
 }
 
 export const DEFAULT_WEIGHTS: Weights = {
@@ -50,6 +52,7 @@ export const DEFAULT_WEIGHTS: Weights = {
   arrival: 40,
   meet: 200,
   fairSlack: 0.75,
+  lineup: 300,
 };
 
 export interface StepPins {
@@ -137,6 +140,7 @@ interface State {
   coRest: Map<string, Hit>;
   quad: Map<string, Hit>;
   court: Map<string, Hit>;
+  lineup: Map<string, Hit>;
   /** Who has played since a given index — used for waiting lines. */
   playedSince: Map<PlayerId, number>; // last seq played
 }
@@ -154,6 +158,7 @@ function emptyState(): State {
     coRest: new Map(),
     quad: new Map(),
     court: new Map(),
+    lineup: new Map(),
     playedSince: new Map(),
   };
 }
@@ -171,6 +176,7 @@ function cloneState(s: State): State {
     coRest: new Map(s.coRest),
     quad: new Map(s.quad),
     court: new Map(s.court),
+    lineup: new Map(s.lineup),
     playedSince: new Map(s.playedSince),
   };
 }
@@ -211,6 +217,7 @@ function applyGame(st: State, g: HistoryGame, activeFrom: Record<PlayerId, numbe
     for (let j = i + 1; j < resting.length; j++) bump(st.coRest, pairKey(resting[i], resting[j]), seq);
   for (let i = 0; i < players.length; i++)
     for (let j = i + 1; j < players.length; j++) bump(st.court, pairKey(players[i], players[j]), seq);
+  bump(st.lineup, lineupKey(g.team1, g.team2), seq);
   if (players.length >= 4) bump(st.quad, [...players].sort().join(","), seq);
   st.seq++;
 }
@@ -267,6 +274,7 @@ function gameCost(
   if (W.meet)
     for (let i = 0; i < g.players.length; i++)
       for (let j = i + 1; j < g.players.length; j++) c += W.meet * (st.court.get(pairKey(g.players[i], g.players[j]))?.n ?? 0) ** 2;
+  if (W.lineup) c += W.lineup * (st.lineup.get(lineupKey(g.team1, g.team2))?.n ?? 0) ** 2;
   if (g.players.length >= 4) c += W.quad * repeatCost(st.quad, [...g.players].sort().join(","), now);
   for (const p of g.players) {
     const rec = st.recent.get(p);

@@ -65,6 +65,16 @@ describe("benchmark gate — 1 court doubles", () => {
     expect(m.gamesSpread).toBe(0);
   });
 
+  it("5 players: no game repeats exactly — all 15 lineups in 15 games", () => {
+    for (const seed of ["bench", "s1", "s2"]) {
+      const players = ids(5);
+      const h: HistoryGame[] = [];
+      while (h.length < 15) h.push(planNext({ history: h, available: players, seed })[0]);
+      expect(new Set(h.map((g) => lineupKey(g.team1, g.team2))).size).toBe(15);
+      expect(rotationMetrics(h, players).gamesSpread).toBe(0);
+    }
+  });
+
   it("4 players rotate partners", () => {
     const h = simulate(4, 6);
     const keys = h.map((g) => lineupKey(g.team1, g.team2));
