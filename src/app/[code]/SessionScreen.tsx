@@ -21,6 +21,7 @@ import {
   type SessionView,
 } from "@/lib/domain/session";
 import { presetById } from "@/lib/presets";
+import { History, House, Play, Share2, Trophy, Users } from "lucide-react";
 import { Button, Card, Pill, SectionTitle, Sheet, Toast } from "@/components/ui";
 
 type Send = (c: Command) => Promise<boolean>;
@@ -44,7 +45,7 @@ export default function SessionScreen() {
   if (!view) return <main className="mx-auto max-w-md p-6 text-muted">Loading…</main>;
 
   return (
-    <main className="mx-auto max-w-md px-4 pb-28">
+    <main className="mx-auto max-w-md md:max-w-2xl px-4 pb-28">
       <Header view={view} />
       {tab === "play" && <PlayTab view={view} send={send} busy={busy} goPlayers={() => setTab("players")} />}
       {tab === "players" && <PlayersTab view={view} send={send} busy={busy} />}
@@ -62,90 +63,95 @@ function useNames(view: SessionView) {
   return useMemo(() => new Map(view.players.map((p) => [p.id, p.name])), [view.players]);
 }
 
-function TeamNames({ ids, names, className = "" }: { ids: string[]; names: Map<string, string>; className?: string }) {
-  return <span className={className}>{ids.map((id) => names.get(id) ?? "?").join(" & ")}</span>;
+function TeamNames({ ids, names, className = "", joiner = " & " }: { ids: string[]; names: Map<string, string>; className?: string; joiner?: string }) {
+  return <span className={className}>{ids.map((id) => names.get(id) ?? "?").join(joiner)}</span>;
 }
 
+/** "A & B vs C & D" — each team stays together; wraps between teams, never mid-team, never truncated. */
 function Matchup({ team1, team2, names, big = false }: { team1: string[]; team2: string[]; names: Map<string, string>; big?: boolean }) {
-  if (big)
-    return (
-      <p className="text-lg font-bold leading-snug">
-        <span className="inline-block h-2.5 w-2.5 mr-1.5 rounded-full bg-team-a align-middle" />
-        <TeamNames ids={team1} names={names} />
-        <span className="mx-2 text-[11px] font-black text-muted tracking-widest align-middle">VS</span>
-        <TeamNames ids={team2} names={names} />
-        <span className="inline-block h-2.5 w-2.5 ml-1.5 rounded-full bg-team-b align-middle" />
-      </p>
-    );
   return (
-    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[15px] font-bold leading-tight">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-a" />
-        <TeamNames ids={team1} names={names} className="truncate" />
-      </div>
-      <span className="text-[11px] font-black text-muted tracking-widest">VS</span>
-      <div className="flex items-center gap-2 justify-end min-w-0 text-right">
-        <TeamNames ids={team2} names={names} className="truncate" />
-        <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-b" />
-      </div>
-    </div>
+    <p className={`font-bold leading-snug ${big ? "text-xl" : "text-[15px]"}`}>
+      <TeamNames ids={team1} names={names} className="whitespace-nowrap" />{" "}
+      <span className={`mx-1 font-semibold text-muted ${big ? "text-base" : "text-sm"}`}>vs</span>{" "}
+      <TeamNames ids={team2} names={names} className="whitespace-nowrap" />
+    </p>
   );
 }
 
 function Header({ view }: { view: SessionView }) {
   const preset = presetById(view.session.preset);
+  const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const share = async () => {
-    const url = window.location.href;
+  const url = typeof window !== "undefined" ? `${window.location.origin}/${view.session.code}` : "";
+  const copy = async () => {
     try {
-      if (navigator.share) await navigator.share({ title: view.session.name, url });
-      else {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
     } catch {
-      /* cancelled */
+      /* ignore */
     }
   };
   return (
-    <header className="pt-5 pb-1 flex items-start justify-between gap-3">
-      <div className="min-w-0">
-        <Link href="/" className="text-[11px] font-bold uppercase tracking-[0.16em] text-court">
-          {preset.emoji} Games Organizer
-        </Link>
-        <h1 className="text-2xl font-black tracking-tight truncate">{view.session.name}</h1>
-        <div className="text-xs text-muted">
-          {view.session.code} · {view.session.format}
-          {view.session.courts > 1 ? ` · ${view.session.courts} ${preset.courtWord}s` : ""}
-        </div>
-      </div>
-      <Button size="sm" onClick={share}>
-        {copied ? "Copied" : "Share"}
+    <header className="pt-4 pb-1 flex items-center gap-2">
+      <Link href="/" aria-label="Home" className="h-9 w-9 shrink-0 grid place-items-center rounded-full hover:bg-black/5 text-muted">
+        <House size={18} />
+      </Link>
+      <h1 className="flex-1 min-w-0 text-xl font-black tracking-tight truncate">{view.session.name}</h1>
+      <Button size="sm" onClick={() => setOpen(true)}>
+        <Share2 size={15} /> Share
       </Button>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Share this session">
+        <p className="text-sm text-muted">Anyone with the link can follow along and enter scores.</p>
+        <div className="mt-3 rounded-xl border border-line bg-card p-3">
+          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted">Code</div>
+          <div className="mt-0.5 text-lg font-black">{view.session.code}</div>
+          <div className="mt-1 text-xs text-muted break-all">{url}</div>
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          {preset.label} · {view.session.format}
+          {view.session.courts > 1 ? ` · ${view.session.courts} ${preset.courtWord}s` : ""}
+        </p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          <Button variant="dark" onClick={copy}>
+            {copied ? "Copied" : "Copy link"}
+          </Button>
+          <Button
+            onClick={async () => {
+              try {
+                if (navigator.share) await navigator.share({ title: view.session.name, url });
+                else await copy();
+              } catch {
+                /* cancelled */
+              }
+            }}
+          >
+            Share…
+          </Button>
+        </div>
+      </Sheet>
     </header>
   );
 }
 
 function TabBar({ tab, setTab, view }: { tab: Tab; setTab: (t: Tab) => void; view: SessionView }) {
-  const items: [Tab, string, string][] = [
-    ["play", "Play", "▶"],
-    ["players", `Players (${presentPlayers(view).length})`, "◎"],
-    ["standings", "Standings", "≡"],
-    ["games", "Games", "⟲"],
+  const items: [Tab, string, typeof Play][] = [
+    ["play", "Play", Play],
+    ["players", `Players (${presentPlayers(view).length})`, Users],
+    ["standings", "Standings", Trophy],
+    ["games", "Games", History],
   ];
   return (
     <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-line bg-paper/95 backdrop-blur">
-      <div className="mx-auto max-w-md grid grid-cols-4 pb-[env(safe-area-inset-bottom)]">
-        {items.map(([id, label, icon]) => (
+      <div className="mx-auto max-w-md md:max-w-2xl grid grid-cols-4 pb-[env(safe-area-inset-bottom)]">
+        {items.map(([id, label, Icon]) => (
           <button
             key={id}
             onClick={() => setTab(id)}
             className={`h-16 flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${tab === id ? "text-ink" : "text-muted"}`}
           >
-            <span className={`text-base leading-none ${tab === id ? "text-court" : ""}`}>{icon}</span>
+            <Icon size={20} strokeWidth={tab === id ? 2.4 : 1.8} className={tab === id ? "text-court" : ""} />
             {label}
-            {tab === id && <span className="h-0.5 w-6 rounded-full bg-court" />}
           </button>
         ))}
       </div>
@@ -177,8 +183,7 @@ function ScoreEntry({
     <div>
       <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-3">
         <label className="flex flex-col gap-2 min-w-0">
-          <span className="flex items-center gap-2 font-bold leading-tight">
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-a" />
+          <span className="font-bold leading-tight">
             <TeamNames ids={game.team1} names={names} />
           </span>
           <input
@@ -193,9 +198,8 @@ function ScoreEntry({
         </label>
         <span className="pb-4 text-[11px] font-black text-muted tracking-widest">VS</span>
         <label className="flex flex-col gap-2 min-w-0 text-right">
-          <span className="flex items-center justify-end gap-2 font-bold leading-tight">
+          <span className="font-bold leading-tight">
             <TeamNames ids={game.team2} names={names} />
-            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-team-b" />
           </span>
           <input
             type="number"
@@ -251,9 +255,14 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
           <p className="text-sm text-muted">
             {limit.type === "perPlayer" ? `Everyone has played ${limit.n} games.` : `All ${limit.n} games played.`}
           </p>
-          <Button className="mt-3" disabled={busy} onClick={() => send({ type: "updateSession", gameLimit: null })}>
-            Keep playing
-          </Button>
+          <div className="mt-3 flex justify-center gap-2">
+            <Button disabled={busy} onClick={() => send({ type: "updateSession", gameLimit: null })}>
+              Keep playing
+            </Button>
+            <Button disabled={busy} onClick={() => setEditing(true)}>
+              One more game
+            </Button>
+          </div>
         </Card>
       )}
       {playing.length > 0 && <SectionTitle>On {courtWord}</SectionTitle>}
@@ -283,12 +292,12 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
           <Matchup team1={next.team1} team2={next.team2} names={names} big />
           {next.resting.length > 0 && (
             <p className="mt-3 text-sm text-muted">
-              Resting: <TeamNames ids={next.resting} names={names} className="text-ink font-medium" />
+              Resting: <TeamNames ids={next.resting} names={names} joiner=", " className="text-ink font-medium" />
             </p>
           )}
           <div className="mt-3 flex items-center gap-2">
             {full ? (
-              <span className="flex-1 text-xs text-muted">Starts after the game on court</span>
+              <span className="flex-1 text-xs text-muted">After the current game</span>
             ) : (
               <Button variant="primary" size="md" className="flex-1" disabled={busy} onClick={() => send({ type: "startGame", team1: next.team1, team2: next.team2 })}>
                 Start game
@@ -336,8 +345,8 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
           <SectionTitle right={<span className="text-[11px] text-muted">updates as things change</span>}>Then</SectionTitle>
           <Card className="divide-y divide-line">
             {forecast.slice(1).map((g, i) => (
-              <div key={i} className="px-4 py-3 flex items-center gap-3">
-                <span className="text-xs font-bold text-muted w-4">{i + 2}</span>
+              <div key={i} className="px-4 py-3 flex items-baseline gap-3">
+                <span className="text-xs font-bold text-muted w-4 shrink-0">{i + 2}</span>
                 <div className="flex-1 min-w-0">
                   <Matchup team1={g.team1} team2={g.team2} names={names} />
                 </div>
@@ -347,12 +356,6 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
         </>
       )}
 
-      <div className="mt-6 grid grid-cols-2 gap-2">
-        <Button onClick={() => setEditing(true)} disabled={busy}>
-          Custom game
-        </Button>
-        <Button onClick={goPlayers}>Players & arrivals</Button>
-      </div>
 
       <LineupEditor
         open={editing}
@@ -471,8 +474,8 @@ function LineupEditorBody({
       )}
       <p className="text-sm text-muted mb-3">Any shape works: 2v2, 2v1 or 1v1. It counts like any other game. Anyone left out plays first in the game after.</p>
       <div className="grid grid-cols-2 gap-2">
-        <Slot team={a} color="bg-team-a" label="Side A" clear={() => setA([])} names={names} />
-        <Slot team={b} color="bg-team-b" label="Side B" clear={() => setB([])} names={names} />
+        <Slot team={a} color="bg-ink" label="Side A" clear={() => setA([])} names={names} />
+        <Slot team={b} color="bg-court" label="Side B" clear={() => setB([])} names={names} />
       </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {people.map((p) => {
@@ -484,7 +487,7 @@ function LineupEditorBody({
               key={p.id}
               onClick={() => place(p.id)}
               className={`rounded-full px-3 py-2 text-sm font-semibold border ${
-                inA ? "bg-team-a text-white border-team-a" : inB ? "bg-team-b text-white border-team-b" : "bg-card border-line"
+                inA ? "bg-ink text-white border-ink" : inB ? "bg-court text-white border-court" : "bg-card border-line"
               }`}
             >
               {p.name}
@@ -821,11 +824,11 @@ function GamesTab({ view, send, busy }: { view: SessionView; send: Send; busy: b
               {g.result === "draw" && <Pill>Draw</Pill>}
             </div>
             <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[15px]">
-              <TeamNames ids={g.team1} names={names} className={`truncate ${g.result === "team1" ? "font-bold" : ""}`} />
+              <TeamNames ids={g.team1} names={names} className={g.result === "team1" ? "font-bold" : ""} />
               <span className="font-mono font-bold tabular-nums">
                 {g.score1 ?? "–"} : {g.score2 ?? "–"}
               </span>
-              <TeamNames ids={g.team2} names={names} className={`truncate text-right ${g.result === "team2" ? "font-bold" : ""}`} />
+              <TeamNames ids={g.team2} names={names} className={`text-right ${g.result === "team2" ? "font-bold" : ""}`} />
             </div>
           </button>
         ))}

@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { ChevronLeft } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import useSWR from "swr";
-import { presetById } from "@/lib/presets";
+import { presetById, type Preset } from "@/lib/presets";
 import { Button, Card, SectionTitle } from "@/components/ui";
 
 const fetcher = (u: string) => fetch(u).then((r) => r.json());
@@ -27,9 +28,14 @@ function Stepper({ value, set, min = 1, max = 99, label }: { value: number; set:
   );
 }
 
+/** Fresh form per preset: Next keeps page state between visits, so key it to avoid carrying one preset's settings into another. */
 export default function NewSession() {
   const params = useSearchParams();
   const preset = presetById(params.get("preset") ?? "badminton");
+  return <Setup key={preset.id} preset={preset} />;
+}
+
+function Setup({ preset }: { preset: Preset }) {
   const router = useRouter();
   const { data: roster } = useSWR<{ id: string; name: string }[]>("/api/players", fetcher);
 
@@ -83,6 +89,14 @@ export default function NewSession() {
       setSaving(false);
       return;
     }
+    // Clear the form so coming back to "new" starts clean.
+    setHere([]);
+    setPairs([]);
+    setLimitType("none");
+    setScoring(preset.scoring);
+    setFormat(preset.format);
+    setCourts(preset.courts);
+    setSaving(false);
     router.push(`/${body.code}`);
   };
 
@@ -93,7 +107,7 @@ export default function NewSession() {
     <main className="mx-auto max-w-md px-4 pb-40">
       <header className="pt-6 pb-2 flex items-center gap-3">
         <Link href="/" className="h-9 w-9 grid place-items-center rounded-full hover:bg-black/5" aria-label="Back">
-          ‹
+          <ChevronLeft size={20} />
         </Link>
         <div className="flex-1">
           <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-court">
@@ -106,7 +120,7 @@ export default function NewSession() {
           <div className="text-[11px] text-muted">players</div>
         </div>
       </header>
-      <p className="text-muted text-sm px-1">Tap people in the order they arrived. You can add or pause people during the session.</p>
+      <p className="text-muted text-sm px-1">Tap people in the order they arrived. You can add or remove people during the session.</p>
 
       <form
         className="mt-4 flex gap-2"

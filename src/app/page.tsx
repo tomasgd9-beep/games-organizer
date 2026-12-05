@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ArrowRight, ChevronRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import useSWR from "swr";
@@ -36,7 +37,9 @@ export default function Home() {
           <div className="mt-1 text-xl font-bold">Start badminton</div>
           <div className="text-white/70 text-sm">1 court · doubles · just pick who’s here</div>
         </div>
-        <span className="h-11 w-11 rounded-full bg-lime text-ink grid place-items-center text-xl font-bold">→</span>
+        <span className="h-12 w-12 shrink-0 rounded-full bg-lime text-ink grid place-items-center">
+          <ArrowRight size={22} strokeWidth={2.5} />
+        </span>
       </Link>
 
       <div className="mt-3 grid grid-cols-2 gap-3">
@@ -76,7 +79,7 @@ export default function Home() {
                   <div className="font-semibold text-[15px]">{s.name}</div>
                   <div className="text-xs text-muted">{s.code}</div>
                 </div>
-                <span className="text-muted">›</span>
+                <ChevronRight size={18} className="text-muted" />
               </Link>
             ))}
           </Card>
