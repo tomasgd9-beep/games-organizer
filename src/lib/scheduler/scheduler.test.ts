@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { planNext, lineupKey, type HistoryGame, type PlannedGame } from "./index";
+import { rotationMetrics } from "./metrics";
+
+const ids = (n: number) => "ABCDEFGHIJKLMNOPQRSTUVWX".slice(0, n).split("");
+
+function simulate(n: number, games: number): HistoryGame[] {
+  const players = ids(n);
+  const h: HistoryGame[] = [];
+  while (h.length < games) {
+    const [g] = planNext({ history: h, available: players, seed: "bench" });
+    h.push(g);
+  }
+  return h;
+}
+
+describe("benchmark gate — 1 court doubles", () => {
+  // These limits are what "fresh and fair" means for this app. Do not loosen them to make a change pass.
+  for (const n of [7, 8, 9]) {
+    it(`${n} players stay fresh and fair`, () => {
+      const m = rotationMetrics(simulate(n, 24), ids(n));
+      expect(m.gamesSpread).toBeLessThanOrEqual(1);
+      expect(m.pctIdentical).toBe(0);
+      expect(m.pctFeelsSame).toBeLessThanOrEqual(12);
+      expect(m.sameFourMax).toBeLessThanOrEqual(2);
+      expect(m.maxRestStreak).toBeLessThanOrEqual(Math.ceil((n - 4) / 4) + 1);
+      expect(m.partnersUsed).toBeGreaterThanOrEqual(m.pairs - 1);
+    });
+  }
+
+  it("8 players never split into two groups of 4", () => {
+    const m = rotationMetrics(simulate(8, 18), ids(8));
+    expect(m.sameFourMax).toBe(1);
+    expect(m.oppMin).toBeGreaterThanOrEqual(1);
+  });
+
+  it("6 players rest with varied people (not the same 2 together)", () => {
+    const m = rotationMetrics(simulate(6, 24), ids(6));
+    expect(m.restPairsUsed).toBe(15);
+    expect(m.restPairMax).toBeLessThanOrEqual(3);
+    expect(m.gamesSpread).toBeLessThanOrEqual(1);
+  });
+
+  it("5 players: everyone rests in turn and nobody repeats an identical game", () => {
+    const m = rotationMetrics(simulate(5, 15), ids(5));
+    expect(m.maxRestStreak).toBe(1);
+    expect(m.pctIdentical).toBe(0);
+    expect(m.gamesSpread).toBe(0);
+  });
+
+  it("4 players rotate partners", () => {
+    const h = simulate(4, 6);
+    const keys = h.map((g) => lineupKey(g.team1, g.team2));
+    expect(new Set(keys.slice(0, 3)).size).toBe(3);
+  });
+});
+
+describe("pins and ad-hoc", () => {
+  const players = ids(7);
+  const base = simulate(7, 5);
+  const plan = (extra: Partial<Parameters<typeof planNext>[0]> = {}) =>
+    planNext({ history: base, available: players, seed: "x", ...extra });
+  const inGame = (g: PlannedGame, id: string) => [...g.team1, ...g.team2].includes(id);
+
+  it("plans 3 games", () => {
+    expect(plan()).toHaveLength(3);
+  });
+
+  it("skip me: rests next game, plays the one after when pinned", () => {
+    const who = [...plan()[0].team1][0];
+    const p = plan({ pins: [{ mustRest: [who] }, { mustPlay: [who] }] });
+    expect(inGame(p[0], who)).toBe(false);
+    expect(inGame(p[1], who)).toBe(true);
+  });
+
+  it("put me in: plays next game", () => {
+    const who = plan()[0].resting[0];
+    expect(inGame(plan({ pins: [{ mustPlay: [who] }] })[0], who)).toBe(true);
+  });
+
+  it("re-roll avoids the rejected lineup", () => {
+    const g = plan()[0];
+    const r = plan({ pins: [{ avoid: [lineupKey(g.team1, g.team2)] }] })[0];
+    expect(lineupKey(r.team1, r.team2)).not.toBe(lineupKey(g.team1, g.team2));
+  });
+
+  it("locked custom game is used as-is", () => {
+    const locked = { team1: ["A", "B"], team2: ["C"] };
+    const p = plan({ pins: [{ locked }] });
+    expect(p[0].team1).toEqual(["A", "B"]);
+    expect(p[0].team2).toEqual(["C"]);
+  });
+
+  it("newcomer waits until everyone already waiting has played", () => {
+    const waiting = plan()[0].resting; // pretend these were waiting when H arrived
+    const p = planNext({
+      history: base,
+      available: [...players, "H"],
+      waitFor: { H: waiting },
+      activeFrom: { H: base.length },
+      seed: "x",
+    });
+    // H can't play until every one of `waiting` has played in an earlier planned game
+    p.forEach((g, i) => {
+      if (inGame(g, "H")) {
+        const before = p.slice(0, i).flatMap((x) => [...x.team1, ...x.team2]);
+        for (const w of waiting) expect(before.includes(w)).toBe(true);
+      }
+    });
+    expect(inGame(p[0], "H")).toBe(false);
+  });
+
+  it("is deterministic", () => {
+    expect(plan()).toEqual(plan());
+  });
+
+  it("handles 3 players with a 2v1 and 2 players with 1v1", () => {
+    expect(planNext({ history: [], available: ["A", "B", "C"] })[0].team1).toHaveLength(2);
+    expect(planNext({ history: [], available: ["A", "B"] })[0].team1).toHaveLength(1);
+  });
+
+  it("singles format", () => {
+    const g = planNext({ history: [], available: ids(5), format: "singles" })[0];
+    expect(g.team1).toHaveLength(1);
+    expect(g.team2).toHaveLength(1);
+  });
+
+  it("first game favours earliest arrivals", () => {
+    const g = planNext({ history: [], available: ids(7), arrivalRank: Object.fromEntries(ids(7).map((x, i) => [x, i])) })[0];
+    expect([...g.team1, ...g.team2].sort()).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("large group stays fast", () => {
+    const t = performance.now();
+    planNext({ history: simulate(9, 6), available: ids(20) });
+    expect(performance.now() - t).toBeLessThan(3000);
+  });
+});

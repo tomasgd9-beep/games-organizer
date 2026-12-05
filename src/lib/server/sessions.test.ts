@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { createSession, getSession, runCommand } from "./sessions";
+import { gamePlayers, standings, playerStates } from "@/lib/domain/session";
+
+const ids = (v: Awaited<ReturnType<typeof getSession>>) => Object.fromEntries(v!.players.map((p) => [p.name, p.id]));
+const names = (v: Awaited<ReturnType<typeof getSession>>, list: string[]) =>
+  list.map((id) => v!.players.find((p) => p.id === id)!.name).sort();
+
+async function playNext(code: string, score: [number, number] | "draw" = [21, 15]) {
+  let v = (await getSession(code))!;
+  const next = v.forecast!.games[0];
+  v = await runCommand(code, { type: "startGame", team1: next.team1, team2: next.team2 });
+  const g = v.games.find((x) => x.status === "playing")!;
+  v = await runCommand(code, score === "draw" ? { type: "finishGame", gameId: g.id, draw: true } : { type: "finishGame", gameId: g.id, score1: score[0], score2: score[1] });
+  return { v, game: g };
+}
+
+describe("badminton session end to end", () => {
+  it("runs a session with ad-hoc changes", async () => {
+    const code = await createSession({ preset: "badminton", players: ["Ana", "Ben", "Cris", "Dani", "Eli", "Fer", "Gabo"] });
+    let v = (await getSession(code))!;
+    const P = ids(v);
+    expect(v.forecast!.games).toHaveLength(3);
+    // first game = first four to arrive
+    expect(names(v, gamePlayers(v.forecast!.games[0]))).toEqual(["Ana", "Ben", "Cris", "Dani"]);
+
+    await playNext(code);
+    await playNext(code, "draw");
+
+    // Skip me: someone due next rests now, and is first in the following game
+    v = (await getSession(code))!;
+    const skipper = v.forecast!.games[0].team1[0];
+    v = await runCommand(code, { type: "setSkip", playerId: skipper, value: true });
+    expect(gamePlayers(v.forecast!.games[0])).not.toContain(skipper);
+    expect(gamePlayers(v.forecast!.games[1])).toContain(skipper);
+    await playNext(code);
+    v = (await getSession(code))!;
+    expect(v.players.find((p) => p.id === skipper)!.playNext).toBe(true);
+    expect(gamePlayers(v.forecast!.games[0])).toContain(skipper);
+    await playNext(code);
+
+    // Put me in: a resting player jumps in; whoever got bumped is first next time
+    v = (await getSession(code))!;
+    const eager = v.forecast!.games[0].resting[0];
+    v = await runCommand(code, { type: "setPlayNext", playerId: eager, value: true });
+    expect(gamePlayers(v.forecast!.games[0])).toContain(eager);
+    await playNext(code);
+    v = (await getSession(code))!;
+    expect(v.players.some((p) => p.playNext)).toBe(true); // someone was bumped and now has priority
+
+    // Custom 2v1 game counts fully
+    v = await runCommand(code, { type: "setNext", team1: [P.Ana, P.Ben], team2: [P.Eli] });
+    expect(names(v, gamePlayers(v.forecast!.games[0]))).toEqual(["Ana", "Ben", "Eli"]);
+    const { game: custom } = await playNext(code, [15, 21]);
+    v = (await getSession(code))!;
+    expect(v.games.find((g) => g.id === custom.id)!.origin).toBe("custom");
+
+    // Newcomer goes to the back of the line
+    v = (await getSession(code))!;
+    const startNext = v.forecast!.games[0];
+    v = await runCommand(code, { type: "startGame", team1: startNext.team1, team2: startNext.team2 });
+    v = await runCommand(code, { type: "addPlayer", name: "Hugo" });
+    const hugo = v.players.find((p) => p.name === "Hugo")!;
+    expect(hugo.waitFor.length).toBe(3); // 7 players, 4 on court → 3 ahead of Hugo
+    expect(playerStates(v).get(hugo.id)).toBe("in-line");
+    expect(gamePlayers(v.forecast!.games[0])).not.toContain(hugo.id);
+    const playing = v.games.find((g) => g.status === "playing")!;
+    await runCommand(code, { type: "finishGame", gameId: playing.id, score1: 10, score2: 21 });
+    for (let i = 0; i < 3; i++) await playNext(code);
+    v = (await getSession(code))!;
+    const hugoGames = v.games.filter((g) => gamePlayers(g).includes(hugo.id)).length;
+    expect(hugoGames).toBeGreaterThanOrEqual(1);
+
+    // Re-roll changes the next lineup
+    const before = v.forecast!.games[0];
+    v = await runCommand(code, { type: "reroll" });
+    expect(JSON.stringify(v.forecast!.games[0])).not.toEqual(JSON.stringify(before));
+
+    // Remove + come back = back of the line, stats kept
+    const gaboGamesBefore = v.games.filter((g) => gamePlayers(g).includes(P.Gabo)).length;
+    if (!v.games.some((g) => g.status === "playing" && gamePlayers(g).includes(P.Gabo))) {
+      v = await runCommand(code, { type: "removePlayer", playerId: P.Gabo });
+      expect(v.forecast!.games.flatMap(gamePlayers)).not.toContain(P.Gabo);
+      v = await runCommand(code, { type: "addPlayer", name: "gabo" });
+      expect(v.players.find((p) => p.id === P.Gabo)!.status).toBe("active");
+      expect(v.games.filter((g) => gamePlayers(g).includes(P.Gabo)).length).toBe(gaboGamesBefore);
+    }
+
+    // Standings: points → fewer games → diff → scored → arrival
+    const st = standings(v);
+    expect(st[0].pts).toBeGreaterThanOrEqual(st[st.length - 1].pts);
+    const drawn = v.games.filter((g) => g.result === "draw");
+    expect(drawn.length).toBeGreaterThanOrEqual(1);
+
+    // Can't start while court is busy
+    const n = v.forecast!.games[0];
+    await runCommand(code, { type: "startGame", team1: n.team1, team2: n.team2 });
+    const n2 = (await getSession(code))!.forecast!.games[0];
+    await expect(runCommand(code, { type: "startGame", team1: n2.team1, team2: n2.team2 })).rejects.toThrow(/Finish/);
+
+    // Version bumps on each change
+    expect((await getSession(code))!.session.version).toBeGreaterThan(20);
+  });
+
+  it("playing the suggested games never gives anyone priority", async () => {
+    const code = await createSession({ players: ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"] });
+    for (let i = 0; i < 12; i++) {
+      await playNext(code);
+      const v = (await getSession(code))!;
+      expect(v.players.filter((p) => p.playNext).map((p) => p.name)).toEqual([]);
+    }
+  });
+
+  it("finishing needs a score or a draw", async () => {
+    const code = await createSession({ players: ["A1", "B1", "C1", "D1"] });
+    const v = (await getSession(code))!;
+    const n = v.forecast!.games[0];
+    const v2 = await runCommand(code, { type: "startGame", team1: n.team1, team2: n.team2 });
+    const g = v2.games[0];
+    await expect(runCommand(code, { type: "finishGame", gameId: g.id })).rejects.toThrow(/draw/);
+    const v3 = await runCommand(code, { type: "finishGame", gameId: g.id, score1: 20, score2: 20 });
+    expect(v3.games[0].result).toBe("draw");
+  });
+});

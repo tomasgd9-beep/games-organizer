@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Games Organizer
 
-## Getting Started
+Fair, fresh rotations for badminton (and tennis, Smash Bros, beer pong…), with ad-hoc changes on the fly.
+Tell it who's here; it shows the next 3 games and re-plans after every change.
 
-First, run the development server:
+**Stack:** Next.js 16 on Vercel · Neon Postgres (Drizzle ORM) · GitHub Actions CI.
+
+## How it decides who plays
+
+It stores only what happened (games played, who's here). The upcoming games are a forecast,
+recomputed after every action by `src/lib/scheduler`. That module is a pure, deterministic beam search
+that looks 3 games ahead. In priority order, it aims for:
+
+1. A fair share of games since you arrived. Late arrivals are not compensated for games they missed.
+2. No sitting out twice in a row when avoidable.
+3. Freshness: few of the same people as your own last game.
+4. New partners, then new opponents (per person), then resting with different people.
+
+Ad-hoc rules:
+
+- **Skip my turn:** you rest now and play first in the game after.
+- **Put me in:** you play next. Whoever loses their spot plays first in the game after. The same applies to anyone left out of a hand-picked game.
+- **New arrival, or someone coming back:** joins the back of the line and plays once everyone already waiting has had a game.
+- **Call it a draw:** works at any score (20-20, out of time…). Point difference still uses the score entered.
+- **Standings:** points → fewer games → point difference → points scored → earlier arrival → random (stable).
+
+## Develop
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev        # http://localhost:3000. Uses an embedded Postgres (PGlite) in ./.pglite, so there's nothing to set up
+npm test           # unit + integration tests, including the scheduler benchmark gate
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The benchmark gate in `src/lib/scheduler/scheduler.test.ts` defines what "fair and fresh" means for 4–9 players.
+CI fails if a change makes rotations worse. Don't loosen those limits to get a change through.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Deploy
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Import this repo in Vercel.
+2. Add Neon from Vercel's Marketplace (Storage → Neon). This sets `DATABASE_URL`.
+3. Deploy. `npm run build` runs the migrations in `./drizzle` before building.
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+After changing `src/lib/db/schema.ts`, run `npm run db:generate` and commit the new migration.
