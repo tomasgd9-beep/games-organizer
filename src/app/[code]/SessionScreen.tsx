@@ -69,17 +69,13 @@ function TeamNames({ ids, names, className = "" }: { ids: string[]; names: Map<s
 function Matchup({ team1, team2, names, big = false }: { team1: string[]; team2: string[]; names: Map<string, string>; big?: boolean }) {
   if (big)
     return (
-      <div className="space-y-1.5 text-xl font-bold leading-tight">
-        <div className="flex items-center gap-2.5">
-          <span className="h-3 w-3 shrink-0 rounded-full bg-team-a" />
-          <TeamNames ids={team1} names={names} />
-        </div>
-        <div className="pl-[22px] text-[11px] font-black text-muted tracking-widest">VS</div>
-        <div className="flex items-center gap-2.5">
-          <span className="h-3 w-3 shrink-0 rounded-full bg-team-b" />
-          <TeamNames ids={team2} names={names} />
-        </div>
-      </div>
+      <p className="text-lg font-bold leading-snug">
+        <span className="inline-block h-2.5 w-2.5 mr-1.5 rounded-full bg-team-a align-middle" />
+        <TeamNames ids={team1} names={names} />
+        <span className="mx-2 text-[11px] font-black text-muted tracking-widest align-middle">VS</span>
+        <TeamNames ids={team2} names={names} />
+        <span className="inline-block h-2.5 w-2.5 ml-1.5 rounded-full bg-team-b align-middle" />
+      </p>
     );
   return (
     <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-[15px] font-bold leading-tight">
@@ -236,7 +232,6 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
   const [voiding, setVoiding] = useState<string | null>(null);
   const line = inLine(view);
   const skipping = activePlayers(view).filter((p) => p.skipNext);
-  const priority = activePlayers(view).filter((p) => p.playNext && !p.skipNext);
   const courtWord = presetById(view.session.preset).courtWord;
   const limit = limitStatus(view);
 
@@ -291,18 +286,21 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
               Resting: <TeamNames ids={next.resting} names={names} className="text-ink font-medium" />
             </p>
           )}
-          <div className="mt-4 grid grid-cols-[1fr_auto_auto] gap-2">
-            <Button variant="primary" size="lg" disabled={busy || full} onClick={() => send({ type: "startGame", team1: next.team1, team2: next.team2 })}>
-              {full ? "Court busy" : "Start game"}
-            </Button>
-            <Button size="lg" disabled={busy || !!view.session.nextOverride} onClick={() => send({ type: "reroll" })} title="Shuffle">
+          <div className="mt-3 flex items-center gap-2">
+            {full ? (
+              <span className="flex-1 text-xs text-muted">Starts after the game on court</span>
+            ) : (
+              <Button variant="primary" size="md" className="flex-1" disabled={busy} onClick={() => send({ type: "startGame", team1: next.team1, team2: next.team2 })}>
+                Start game
+              </Button>
+            )}
+            <Button size="sm" disabled={busy || !!view.session.nextOverride} onClick={() => send({ type: "reroll" })}>
               Shuffle
             </Button>
-            <Button size="lg" disabled={busy} onClick={() => setEditing(true)}>
+            <Button size="sm" disabled={busy} onClick={() => setEditing(true)}>
               Edit
             </Button>
           </div>
-          {full && <p className="mt-2 text-xs text-muted">Finish the game on court to start this one.</p>}
           {view.session.nextOverride && (
             <button className="mt-3 text-sm font-semibold underline underline-offset-4" onClick={() => send({ type: "clearNext" })}>
               Let the app pick again
@@ -318,16 +316,11 @@ function PlayTab({ view, send, busy, goPlayers }: { view: SessionView; send: Sen
         </Card>
       )}
 
-      {(skipping.length > 0 || priority.length > 0 || line.length > 0) && (
+      {(skipping.length > 0 || line.length > 0) && (
         <div className="mt-3 flex flex-wrap gap-1.5">
           {skipping.map((p) => (
             <Pill key={p.id} tone="amber">
               {p.name} skips next
-            </Pill>
-          ))}
-          {priority.map((p) => (
-            <Pill key={p.id} tone="lime">
-              {p.name} plays next
             </Pill>
           ))}
           {line.map((p) => (
@@ -577,7 +570,7 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
   const label = (id: string) => {
     const p = view.players.find((x) => x.id === id)!;
     const st = states.get(id);
-    if (st === "left") return <Pill tone="gray">Left</Pill>;
+    if (st === "left") return <Pill tone="gray">Removed</Pill>;
     if (st === "paused") return <Pill tone="gray">Paused</Pill>;
     if (st === "playing") return <Pill tone="court">On court</Pill>;
     if (p.skipNext) return <Pill tone="amber">Skips next</Pill>;
@@ -643,7 +636,7 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
 
       {gone.length > 0 && (
         <>
-          <SectionTitle>Left</SectionTitle>
+          <SectionTitle>Removed</SectionTitle>
           <Card className="divide-y divide-line">
             {gone.map((p) => (
               <div key={p.id} className="flex items-center gap-3 px-4 py-3">
@@ -708,13 +701,9 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
                 </Button>
                 <p className="text-xs text-muted -mt-1 mb-1 px-1">Rests now, plays first in the game after.</p>
                 <Button size="lg" disabled={busy} onClick={async () => (await send({ type: "setPlayNext", playerId: sel.id, value: !sel.playNext })) && close()}>
-                  {sel.playNext ? "Don’t prioritise next game" : "Put me in next game"}
+                  {sel.playNext ? "Undo “put me in”" : "Put me in"}
                 </Button>
-                <p className="text-xs text-muted -mt-1 mb-1 px-1">{sel.playNext ? "They’re set to play first in the next game." : "Whoever loses their spot plays first in the game after."}</p>
-                <Button size="lg" disabled={busy} onClick={async () => (await send({ type: "pausePlayer", playerId: sel.id, value: true })) && close()}>
-                  Pause (taking a break)
-                </Button>
-                <p className="text-xs text-muted -mt-1 mb-1 px-1">Out of the rotation until resumed. No catch-up for games missed.</p>
+                <p className="text-xs text-muted -mt-1 mb-1 px-1">Plays the next game. Whoever loses their spot plays first in the game after.</p>
               </>
             )}
 
@@ -757,9 +746,9 @@ function PlayersTab({ view, send, busy }: { view: SessionView; send: Send; busy:
                   disabled={busy || states.get(sel.id) === "playing"}
                   onClick={async () => (await send({ type: "removePlayer", playerId: sel.id })) && close()}
                 >
-                  Remove from session
+                  Remove from roster
                 </Button>
-                <p className="text-xs text-muted px-1">For good. Results stay in the standings; if they come back they join the back of the line.</p>
+                <p className="text-xs text-muted px-1">Out of today’s rotation until re-added. Results stay in the standings; if they come back they join the back of the line.</p>
               </>
             )}
           </div>
