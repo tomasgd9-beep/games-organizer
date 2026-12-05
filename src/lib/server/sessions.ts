@@ -285,7 +285,8 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       for (const p of activePlayers(v)) {
         const plays = actual.includes(p.id);
         const waitFor = plays ? [] : p.waitFor.filter((id) => !actual.includes(id));
-        const playNext = plays ? false : priority.has(p.id) ? true : p.playNext;
+        const lineCleared = p.waitFor.length > 0 && waitFor.length === 0; // newcomer's turn has come
+        const playNext = plays ? false : priority.has(p.id) || lineCleared ? true : p.playNext;
         const skipNext = plays ? false : priority.has(p.id) ? false : p.skipNext;
         if (waitFor.length !== p.waitFor.length || playNext !== p.playNext || skipNext !== p.skipNext)
           await tx.update(sessionPlayers).set({ waitFor, playNext, skipNext }).where(sp(p.id));

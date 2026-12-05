@@ -66,10 +66,18 @@ describe("badminton session end to end", () => {
     expect(gamePlayers(v.forecast!.games[0])).not.toContain(hugo.id);
     const playing = v.games.find((g) => g.status === "playing")!;
     await runCommand(code, { type: "finishGame", gameId: playing.id, score1: 10, score2: 21 });
-    for (let i = 0; i < 3; i++) await playNext(code);
+    const ahead = new Set(hugo.waitFor);
+    const startSeq = v.games.reduce((m, g) => Math.max(m, g.seq), 0);
+    for (let i = 0; i < 8; i++) await playNext(code);
     v = (await getSession(code))!;
-    const hugoGames = v.games.filter((g) => gamePlayers(g).includes(hugo.id)).length;
-    expect(hugoGames).toBeGreaterThanOrEqual(1);
+    const after = v.games.filter((g) => g.seq > startSeq && g.status === "done").sort((x, y) => x.seq - y.seq);
+    const firstHugo = after.findIndex((g) => gamePlayers(g).includes(hugo.id));
+    expect(firstHugo).toBeGreaterThanOrEqual(0);
+    // Everyone who was waiting when Hugo arrived played before him...
+    for (const id of ahead) expect(after.slice(0, firstHugo).some((g) => gamePlayers(g).includes(id))).toBe(true);
+    // ...and Hugo played in the very next game after the last of them did.
+    const lineClearedAt = Math.max(...[...ahead].map((id) => after.findIndex((g) => gamePlayers(g).includes(id))));
+    expect(firstHugo).toBe(lineClearedAt + 1);
 
     // Re-roll changes the next lineup
     const before = v.forecast!.games[0];

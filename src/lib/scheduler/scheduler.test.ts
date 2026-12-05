@@ -28,6 +28,23 @@ describe("benchmark gate — 1 court doubles", () => {
     });
   }
 
+  it("9 players over 15 games: everyone shares a court with everyone, partners barely repeat", () => {
+    for (const seed of ["s1", "s2", "s3", "s4"]) {
+      const players = ids(9);
+      const h: HistoryGame[] = [];
+      while (h.length < 15) h.push(planNext({ history: h, available: players, seed })[0]);
+      const m = rotationMetrics(h, players);
+      const court = new Set<string>();
+      for (const g of h) {
+        const pl = [...g.team1, ...g.team2];
+        for (let i = 0; i < pl.length; i++) for (let j = i + 1; j < pl.length; j++) court.add([pl[i], pl[j]].sort().join());
+      }
+      expect(court.size).toBe(36);
+      expect(m.maxPartnerRepeat).toBeLessThanOrEqual(2);
+      expect(m.gamesSpread).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("8 players never split into two groups of 4", () => {
     const m = rotationMetrics(simulate(8, 18), ids(8));
     expect(m.sameFourMax).toBe(1);

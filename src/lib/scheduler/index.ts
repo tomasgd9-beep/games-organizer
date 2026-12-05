@@ -31,6 +31,10 @@ export interface Weights {
   coRest: number;
   playStreak: number;
   arrival: number;
+  /** Sharing a court (any side) with someone you've already played with or against. */
+  meet: number;
+  /** Hard fairness: never rest someone more than this many games behind anyone playing (0 = off). */
+  fairSlack: number;
 }
 
 export const DEFAULT_WEIGHTS: Weights = {
@@ -44,6 +48,8 @@ export const DEFAULT_WEIGHTS: Weights = {
   coRest: 30,
   playStreak: 15,
   arrival: 40,
+  meet: 200,
+  fairSlack: 0.75,
 };
 
 export interface StepPins {
@@ -130,6 +136,7 @@ interface State {
   opp: Map<string, Hit>;
   coRest: Map<string, Hit>;
   quad: Map<string, Hit>;
+  court: Map<string, Hit>;
   /** Who has played since a given index — used for waiting lines. */
   playedSince: Map<PlayerId, number>; // last seq played
 }
@@ -146,6 +153,7 @@ function emptyState(): State {
     opp: new Map(),
     coRest: new Map(),
     quad: new Map(),
+    court: new Map(),
     playedSince: new Map(),
   };
 }
@@ -162,6 +170,7 @@ function cloneState(s: State): State {
     opp: new Map(s.opp),
     coRest: new Map(s.coRest),
     quad: new Map(s.quad),
+    court: new Map(s.court),
     playedSince: new Map(s.playedSince),
   };
 }
@@ -200,6 +209,8 @@ function applyGame(st: State, g: HistoryGame, activeFrom: Record<PlayerId, numbe
   const resting = counted.filter((id) => !playing.has(id));
   for (let i = 0; i < resting.length; i++)
     for (let j = i + 1; j < resting.length; j++) bump(st.coRest, pairKey(resting[i], resting[j]), seq);
+  for (let i = 0; i < players.length; i++)
+    for (let j = i + 1; j < players.length; j++) bump(st.court, pairKey(players[i], players[j]), seq);
   if (players.length >= 4) bump(st.quad, [...players].sort().join(","), seq);
   st.seq++;
 }
@@ -253,6 +264,9 @@ function gameCost(
   for (let i = 0; i < resting.length; i++)
     for (let j = i + 1; j < resting.length; j++)
       c += W.coRest * repeatCost(st.coRest, pairKey(resting[i], resting[j]), now, 3);
+  if (W.meet)
+    for (let i = 0; i < g.players.length; i++)
+      for (let j = i + 1; j < g.players.length; j++) c += W.meet * (st.court.get(pairKey(g.players[i], g.players[j]))?.n ?? 0) ** 2;
   if (g.players.length >= 4) c += W.quad * repeatCost(st.quad, [...g.players].sort().join(","), now);
   for (const p of g.players) {
     const rec = st.recent.get(p);
@@ -341,6 +355,8 @@ interface Node {
   state: State;
   cost: number;
   waitFor: Record<PlayerId, PlayerId[]>;
+  /** Newcomers whose line just cleared: they play next. */
+  due: PlayerId[];
 }
 
 function eligibleNow(available: PlayerId[], waitFor: Record<PlayerId, PlayerId[]>): PlayerId[] {
@@ -369,17 +385,29 @@ export function planNext(input: PlanInput): PlannedGame[] {
   const avail = input.available;
 
   let beamWidth = input.beam ?? 24;
-  let frontier: Node[] = [{ games: [], state: base, cost: 0, waitFor: waitAll }];
+  let frontier: Node[] = [{ games: [], state: base, cost: 0, waitFor: waitAll, due: [] }];
 
   for (let d = 0; d < depth; d++) {
     const next: Node[] = [];
-    const pins = pinsAt(d);
+    const stepPins = pinsAt(d);
     for (const node of frontier) {
+      const pins: StepPins = node.due.length
+        ? { ...stepPins, mustPlay: Array.from(new Set([...(stepPins.mustPlay ?? []), ...node.due])) }
+        : stepPins;
       const rotation = eligibleNow(avail, node.waitFor);
       const pool = d === 0 && input.busy?.length ? rotation.filter((id) => !input.busy!.includes(id)) : rotation;
       const size = format === "singles" ? 2 : 4;
       const searchPool = pins.locked ? pool : shortlist(pool, node.state, size, pins, rank);
-      const cands = candidates(searchPool, format, pins);
+      let cands = candidates(searchPool, format, pins);
+      if (W.fairSlack > 0 && !pins.locked && cands.length > 1) {
+        const st0 = node.state;
+        const def = (id: PlayerId) => (st0.expected.get(id) ?? 0) - (st0.played.get(id) ?? 0);
+        const fair = cands.filter((g) => {
+          const minPlay = Math.min(...g.players.map(def));
+          return rotation.every((r) => g.players.includes(r) || def(r) - minPlay <= W.fairSlack);
+        });
+        if (fair.length) cands = fair;
+      }
       if (cands.length === 0) continue;
       if (cands.length > 1500) beamWidth = Math.min(beamWidth, 8);
       const scored = cands
@@ -398,6 +426,12 @@ export function planNext(input: PlanInput): PlannedGame[] {
           state: st,
           cost: node.cost + c * (d === 0 ? 1 : 0.8),
           waitFor: advanceWait(node.waitFor, g.players),
+          due: [
+            ...node.due.filter((id) => !g.players.includes(id)),
+            ...Object.entries(advanceWait(node.waitFor, g.players))
+              .filter(([id, list]) => list.length === 0 && (node.waitFor[id]?.length ?? 0) > 0 && !g.players.includes(id))
+              .map(([id]) => id),
+          ],
         });
       }
     }
