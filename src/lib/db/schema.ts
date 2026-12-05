@@ -12,7 +12,9 @@ export const players = pgTable("players", {
 export type Scoring = { win: number; draw: number; loss: number };
 export type Lineup = { team1: string[]; team2: string[] };
 export type GameLimit = { type: "perPlayer" | "total"; n: number };
-export type Forecast = { version: number; games: { team1: string[]; team2: string[]; resting: string[] }[] };
+type ForecastGame = { team1: string[]; team2: string[]; resting: string[] };
+/** games: what people see. baseline: what the app would pick if nobody intervened (to spot who got bumped). */
+export type Forecast = { version: number; games: ForecastGame[]; baseline?: ForecastGame[] };
 
 export const sessions = pgTable("sessions", {
   id: uuid("id").primaryKey().defaultRandom(),

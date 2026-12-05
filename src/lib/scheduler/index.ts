@@ -35,6 +35,8 @@ export interface Weights {
   meet: number;
   /** Hard fairness: never rest someone more than this many games behind anyone playing (0 = off). */
   fairSlack: number;
+  /** Bonus for keeping a game that was already shown as upcoming. */
+  stick: number;
   /** Exact same teams as an earlier game. */
   lineup: number;
 }
@@ -52,6 +54,7 @@ export const DEFAULT_WEIGHTS: Weights = {
   arrival: 40,
   meet: 200,
   fairSlack: 0.75,
+  stick: 400,
   lineup: 300,
 };
 
@@ -64,6 +67,8 @@ export interface StepPins {
   locked?: { team1: PlayerId[]; team2: PlayerId[] };
   /** Fixed pairs involving these players are split for this step only (e.g. one of them skipped). */
   splitPairs?: PlayerId[];
+  /** Lineup key shown earlier for this slot: kept if still good, so the upcoming games don't reshuffle on their own. */
+  prefer?: string;
 }
 
 export interface PlanInput {
@@ -473,7 +478,13 @@ export function planNext(input: PlanInput): PlannedGame[] {
       if (cands.length === 0) continue;
       if (cands.length > 1500) beamWidth = Math.min(beamWidth, 8);
       const scored = cands
-        .map((g) => ({ g, c: gameCost(g, rotation, node.state, W, rank, activeFrom, fixedSet) + rand() * 1e-3 }))
+        .map((g) => ({
+          g,
+          c:
+            gameCost(g, rotation, node.state, W, rank, activeFrom, fixedSet) -
+            (stepPins.prefer && lineupKey(g.team1, g.team2) === stepPins.prefer ? W.stick : 0) +
+            rand() * 1e-3,
+        }))
         .sort((x, y) => x.c - y.c)
         .slice(0, beamWidth);
       for (const { g, c } of scored) {

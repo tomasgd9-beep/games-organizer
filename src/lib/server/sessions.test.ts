@@ -164,13 +164,15 @@ describe("badminton session end to end", () => {
   });
 
   it("skipping one of a fixed pair splits them for that game only", async () => {
-    const code = await createSession({ players: ["S1", "S2", "S3", "S4", "S5", "S6"], fixedPairs: [["S1", "S2"]] });
+    // 5 people: with S1 skipping, the other 4 must all play — only possible if S2 can play without S1.
+    const code = await createSession({ players: ["S1", "S2", "S3", "S4", "S5"], fixedPairs: [["S1", "S2"]] });
     let v = (await getSession(code))!;
     const [a, b] = v.session.fixedPairs[0];
     v = await runCommand(code, { type: "setSkip", playerId: a, value: true });
-    const next = gamePlayers(v.forecast!.games[0]);
-    expect(next).not.toContain(a);
-    expect(next).toContain(b); // partner plays without them this once
+    const next = v.forecast!.games[0];
+    expect(gamePlayers(next)).not.toContain(a);
+    expect(gamePlayers(next)).toHaveLength(4);
+    expect(gamePlayers(next)).toContain(b);
     const after = v.forecast!.games[1];
     expect(gamePlayers(after)).toContain(a); // skipper first in the game after…
     expect(after.team1.includes(a) ? after.team1 : after.team2).toContain(b); // …back with their partner
@@ -193,5 +195,28 @@ describe("badminton session end to end", () => {
     await playNext(code);
     v = (await playNext(code)).v;
     expect(v.forecast!.games).toEqual([]);
+  });
+
+  it("arrival between games only waits for the people who sat out the last game", async () => {
+    const code = await createSession({ players: ["B1", "B2", "B3", "B4", "B5", "B6", "B7"] });
+    await playNext(code);
+    const before = (await getSession(code))!;
+    const last = before.games.at(-1)!;
+    const v = await runCommand(code, { type: "addPlayer", name: "B8" });
+    const b8 = v.players.find((p) => p.name === "B8")!;
+    expect(b8.waitFor.length).toBe(3);
+    for (const id of gamePlayers(last)) expect(b8.waitFor).not.toContain(id);
+  });
+
+  it("upcoming games don't reshuffle on their own", async () => {
+    const code = await createSession({ players: ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8"] });
+    let kept = 0;
+    for (let i = 0; i < 8; i++) {
+      const shown = (await getSession(code))!.forecast!.games[1];
+      await playNext(code);
+      const now = (await getSession(code))!.forecast!.games[0];
+      if (JSON.stringify([shown.team1, shown.team2]) === JSON.stringify([now.team1, now.team2])) kept++;
+    }
+    expect(kept).toBeGreaterThanOrEqual(7);
   });
 });

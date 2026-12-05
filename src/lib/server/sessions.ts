@@ -11,6 +11,7 @@ import {
   onCourt,
   resultFromScore,
   rotation,
+  type ForecastGame,
   type SessionView,
 } from "@/lib/domain/session";
 import type { Command } from "@/lib/domain/commands";
@@ -25,6 +26,17 @@ export class CommandError extends Error {
 
 type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
 type Q = DB | Tx;
+
+const slim = (gs: { team1: string[]; team2: string[]; resting: string[] }[]) => gs.map(({ team1, team2, resting }) => ({ team1, team2, resting }));
+
+/** Shown plan + "nobody intervened" plan, each kept close to what was there before. */
+function buildForecast(v: SessionView, shown: ForecastGame[] = [], baseline: ForecastGame[] = []) {
+  return {
+    version: v.session.version,
+    games: slim(computeForecast(v, { previous: shown })),
+    baseline: slim(computeForecast(v, { withRequests: false, previous: baseline })),
+  };
+}
 
 // ─── loading ────────────────────────────────────────────────────────────────
 
@@ -89,7 +101,7 @@ export async function getSession(code: string): Promise<SessionView | null> {
   const v = await loadView(db, code);
   if (!v) return null;
   if (!v.forecast || v.forecast.version !== v.session.version) {
-    const fc = { version: v.session.version, games: computeForecast(v).map(({ team1, team2, resting }) => ({ team1, team2, resting })) };
+    const fc = buildForecast(v, v.forecast?.games, v.forecast?.baseline);
     await db.update(sessions).set({ forecast: fc }).where(eq(sessions.id, v.session.id));
     v.forecast = fc;
   }
@@ -239,9 +251,12 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
   };
   const gameCount = liveGames(v).length;
   const waitingNow = () => {
-    // Everyone active and not on court is ahead of a new arrival.
+    // Ahead of a new arrival: whoever is resting right now. During a game that's everyone not on court;
+    // between games it's everyone who sat out the last game (those who just played aren't "waiting").
     const court = onCourt(v);
-    return activePlayers(v).filter((p) => !court.has(p.id)).map((p) => p.id);
+    const last = liveGames(v).at(-1);
+    const justPlayed = court.size ? court : new Set(last ? gamePlayers(last) : []);
+    return activePlayers(v).filter((p) => !justPlayed.has(p.id)).map((p) => p.id);
   };
 
   switch (c.type) {
@@ -328,7 +343,8 @@ async function apply(tx: Tx, v: SessionView, c: Command): Promise<void> {
       if (actual.some((id) => court.has(id))) throw new CommandError("Someone in that game is already on court", 409);
 
       // Who would have played if nobody had intervened? Anyone bumped gets priority next game.
-      const baseline = computeForecast(v, { withRequests: false })[0];
+      const baseline = (v.forecast?.version === v.session.version ? v.forecast.baseline?.[0] : undefined) ??
+        computeForecast(v, { withRequests: false, previous: v.forecast?.baseline })[0];
       const skippers = activePlayers(v).filter((p) => p.skipNext).map((p) => p.id);
       const bumped = baseline ? gamePlayers(baseline).filter((id) => !actual.includes(id)) : [];
       const priority = new Set([...skippers, ...bumped].filter((id) => !actual.includes(id)));
@@ -409,7 +425,11 @@ export async function runCommand(code: string, command: Command): Promise<Sessio
       .set({ version: sql`${sessions.version} + 1`, updatedAt: new Date() })
       .where(eq(sessions.id, locked.id));
     const after = (await loadView(tx, code))!;
-    const fc = { version: after.session.version, games: computeForecast(after).map(({ team1, team2, resting }) => ({ team1, team2, resting })) };
+    // Keep what people already saw as upcoming, unless the change makes it a worse choice.
+    const started = command.type === "startGame";
+    const shown = before.forecast?.games ?? [];
+    const base = before.forecast?.baseline ?? shown;
+    const fc = buildForecast(after, started ? shown.slice(1) : shown, started ? base.slice(1) : base);
     await tx.update(sessions).set({ forecast: fc }).where(eq(sessions.id, locked.id));
     after.forecast = fc;
     return after;

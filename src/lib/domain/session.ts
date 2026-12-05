@@ -60,7 +60,7 @@ export interface SessionView {
   session: SessionInfo;
   players: SessionPlayer[];
   games: Game[];
-  forecast: { version: number; games: ForecastGame[] } | null;
+  forecast: { version: number; games: ForecastGame[]; baseline?: ForecastGame[] } | null;
 }
 
 // ─── derived facts ──────────────────────────────────────────────────────────
@@ -143,6 +143,8 @@ export function courtsFull(v: SessionView): boolean {
 // ─── scheduler input ────────────────────────────────────────────────────────
 
 export interface PlanOptions {
+  /** Games shown as upcoming before this change, in order — kept when still good. */
+  previous?: { team1: string[]; team2: string[] }[];
   /** Include people's requests (skip / put me in / custom next game). False = "what would have happened". */
   withRequests?: boolean;
   depth?: number;
@@ -172,6 +174,9 @@ export function buildPlanInput(v: SessionView, opts: PlanOptions = {}): PlanInpu
     };
     pins[1] = { mustPlay: skip }; // skipped now → first in the game after
   }
+  (opts.previous ?? []).slice(0, 3).forEach((g, i) => {
+    pins[i] = { ...(pins[i] ?? {}), prefer: lineupKey(g.team1, g.team2) };
+  });
   return {
     history,
     available: active.map((p) => p.id),
