@@ -163,6 +163,19 @@ describe("badminton session end to end", () => {
     }
   });
 
+  it("skipping one of a fixed pair splits them for that game only", async () => {
+    const code = await createSession({ players: ["S1", "S2", "S3", "S4", "S5", "S6"], fixedPairs: [["S1", "S2"]] });
+    let v = (await getSession(code))!;
+    const [a, b] = v.session.fixedPairs[0];
+    v = await runCommand(code, { type: "setSkip", playerId: a, value: true });
+    const next = gamePlayers(v.forecast!.games[0]);
+    expect(next).not.toContain(a);
+    expect(next).toContain(b); // partner plays without them this once
+    const after = v.forecast!.games[1];
+    expect(gamePlayers(after)).toContain(a); // skipper first in the game after…
+    expect(after.team1.includes(a) ? after.team1 : after.team2).toContain(b); // …back with their partner
+  });
+
   it("games-per-person limit ends the session once everyone has played their games", async () => {
     const code = await createSession({ players: ["L1", "L2", "L3", "L4", "L5", "L6"], gameLimit: { type: "perPlayer", n: 2 } });
     let v = (await getSession(code))!;

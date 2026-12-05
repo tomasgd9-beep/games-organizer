@@ -62,6 +62,8 @@ export interface StepPins {
   avoid?: string[];
   /** A fixed lineup for this step (custom / edited game). */
   locked?: { team1: PlayerId[]; team2: PlayerId[] };
+  /** Fixed pairs involving these players are split for this step only (e.g. one of them skipped). */
+  splitPairs?: PlayerId[];
 }
 
 export interface PlanInput {
@@ -452,10 +454,11 @@ export function planNext(input: PlanInput): PlannedGame[] {
       if (!capped) continue; // limit reached on this path
       const rotation = capped;
       const pool = d === 0 && input.busy?.length ? rotation.filter((id) => !input.busy!.includes(id)) : rotation;
-      const searchPool = pins.locked ? pool : withPartners(shortlist(pool, node.state, size, pins, rank), pool, pairs);
+      const stepPairs = stepPins.splitPairs?.length ? pairs.filter(([a, b]) => !stepPins.splitPairs!.includes(a) && !stepPins.splitPairs!.includes(b)) : pairs;
+      const searchPool = pins.locked ? pool : withPartners(shortlist(pool, node.state, size, pins, rank), pool, stepPairs);
       let cands = candidates(searchPool, format, pins);
-      if (pairs.length && !pins.locked) {
-        const ok = cands.filter((g) => respectsPairs(g, pairs, pool));
+      if (stepPairs.length && !pins.locked) {
+        const ok = cands.filter((g) => respectsPairs(g, stepPairs, pool));
         if (ok.length) cands = ok;
       }
       if (W.fairSlack > 0 && !pins.locked && cands.length > 1) {

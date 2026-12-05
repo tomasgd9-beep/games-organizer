@@ -37,8 +37,8 @@ CI fails if a change makes rotations worse. Don't loosen those limits to get a c
 
 ## Deploy
 
-1. Import this repo in Vercel.
-2. Add Neon from Vercel's Marketplace (Storage → Neon). This sets `DATABASE_URL`.
-3. Deploy. `npm run build` runs the migrations in `./drizzle` before building.
+1. Create a Neon project (AWS US East 1, which matches Vercel's `iad1` region set in `vercel.json`).
+2. Import this repo in Vercel and set `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct) from Neon.
+3. Deploy. `npm run build` runs the migrations in `./drizzle` (using the direct connection) before building.
 
 After changing `src/lib/db/schema.ts`, run `npm run db:generate` and commit the new migration.

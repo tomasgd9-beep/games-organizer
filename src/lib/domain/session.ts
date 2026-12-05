@@ -168,6 +168,7 @@ export function buildPlanInput(v: SessionView, opts: PlanOptions = {}): PlanInpu
       mustRest: skip,
       mustPlay: play,
       locked: v.session.nextOverride ?? undefined,
+      splitPairs: skip, // skipping one of a fixed pair splits them for that game only
     };
     pins[1] = { mustPlay: skip }; // skipped now → first in the game after
   }
